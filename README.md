@@ -79,7 +79,7 @@ Only this setup was tested. Other QNX 8.0 x86_64 targets should work; aarch64 ta
    ```
 4. Give your host an ssh key login to the target (password `qnxuser`):
    ```
-   ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
+   [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
    ssh-copy-id -p 2222 qnxuser@localhost
    ssh -p 2222 qnxuser@localhost uname -a
    ```
@@ -207,6 +207,8 @@ before/after view; `python3 host/qnx_doctor.py index` rebuilds it.
 - **Needs root on the target** (passwordless `sudo`, as on the QEMU image) to read other processes' memory and to
   run `tracelogger`. Without it, mutex owners are missing and `--trace` falls back to sampling.
 - **Traces are large:** about 5 MB per 3 seconds (1.3 MB gzipped) with kernel calls and interrupts filtered out.
+  Every run keeps its files in `runs/` (the committed evidence is about 45 MB). To prune, delete a run's
+  `.js`/`.jsonl`/`.kev.gz` files and run `python3 host/qnx_doctor.py index`.
 - `run` takes a program from `samples/` or a path to any QNX x86_64 binary; arguments after it go to the program.
   For a program that needs its own setup, start it on the target yourself and use `scan NAME`.
 - The tool exits with 0 whenever the analysis ran, also when it found bugs; read the findings, not the exit code.

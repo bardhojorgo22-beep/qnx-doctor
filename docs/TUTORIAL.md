@@ -29,7 +29,7 @@ QNX Doctor drives the target over ssh, so it needs a key instead of a password p
 Skip this if `ssh -p 2222 qnxuser@localhost uname -a` already works without a password.
 
 ```
-ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
+[ -f ~/.ssh/id_ed25519 ] || ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
 ssh-copy-id -p 2222 qnxuser@localhost
 ```
 

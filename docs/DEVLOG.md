@@ -578,3 +578,11 @@ real	0m22.794s                        exit=0
 ```
 Confirms README's "under a minute" (22.8 s including the build). The README results table still quotes the 03:06 run;
 these runs agree with it within a few ms.
+
+## 2026-12-09 - Review pass 7 (copy-paste safety, repo size)
+
+- `runs/` is now 45 MB (97 files; 42.9 MB of it .kev.gz), not the 7.7 MB reported in step 4, because every traced run
+  adds about 1.3 MB. README now says so and how to prune: delete a run's files, then `qnx_doctor.py index`.
+  Tested on a copy in .work/: deleting noreply_demo_fixed's files → `runs/index.js: 33 runs`, 0 mentions left.
+- The tutorial's and README's `ssh-keygen ... -f ~/.ssh/id_ed25519` asks "Overwrite (y/n)?" when a key already
+  exists. Now `[ -f ~/.ssh/id_ed25519 ] || ssh-keygen ...`; run here with a key present: nothing happens, exit 0.
