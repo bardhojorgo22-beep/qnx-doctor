@@ -558,3 +558,23 @@ titles: 30× "same"). `python3 -m unittest discover -s tests` → `Ran 29 tests 
 - New tests for the data behind the before/after view: `headline()` marks a wait starting at 0 as `blockedAtStart`;
   runs/index.js has `demo`/`args`/`scan`/`when` right for the saved scan and the 1500 ms pair; the index lists exactly
   the saved runs/*.js files. `Ran 32 tests ... OK`.
+
+## 2026-12-09 - Review pass 6: end-to-end rerun after the review fixes
+
+Passes 1-5 changed the analysis, so the demo ran again from an empty environment:
+```
+$ env -i HOME=$HOME TERM=xterm USER=$USER bash -lc 'cd ~/qnx-doctor-repo && time scripts/demo.sh --no-open'
+=== Running deadlock_demo (buggy) with a kernel trace
+  [critical] Deadlock: A_client → B_server → C_server → A_client
+=== Running deadlock_demo_fixed (fixed) with a kernel trace
+  no deadlock or priority inversion found
+=== Running inversion_demo 1500 (buggy) with a kernel trace
+RESULT inversion_demo: high-priority thread waited 1753.0 ms for the mutex
+  [serious] Priority inversion: H_control (prio 30) waited 1753 ms on L_logger (prio 10)
+=== Running inversion_demo_fixed 1500 (fixed) with a kernel trace
+RESULT inversion_demo_fixed: high-priority thread waited 252.0 ms for the mutex
+  no deadlock or priority inversion found
+real	0m22.794s                        exit=0
+```
+Confirms README's "under a minute" (22.8 s including the build). The README results table still quotes the 03:06 run;
+these runs agree with it within a few ms.
