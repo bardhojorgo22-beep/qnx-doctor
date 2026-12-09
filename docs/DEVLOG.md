@@ -255,3 +255,38 @@ Not tested: the dropdown's change event by clicking (headless screenshots cannot
 console capture works in this setup, so "no JS errors" rests on the pages rendering fully.
 Note: the 6251 ms / 250.9 ms numbers from step 2 were manual runs with a 6000 ms hog and no saved capture; the before/after
 view shows the saved traced runs (1500 ms hog): 1,753 ms vs 253 ms.
+
+## 2026-12-09 - Step 6: docs/TUTORIAL.md
+
+Options such as `--trace` now also work after the subcommand (`run --trace deadlock_demo`), so the tutorial
+commands read naturally; the old order still works. `--help` lists the commands with one line each.
+
+Every tutorial command was run in a fresh login shell (`env -i HOME=$HOME bash -lc '...'`, logs in `.work/tut*.log`):
+```
+$ ssh -p 2222 qnxuser@localhost uname -a
+QNX qnxqemu 8.0.0 2026/06/05-16:26:03EDT x86pc x86_64
+$ python3 host/qnx_doctor.py build                (7 x qcc, no errors)
+$ python3 host/qnx_doctor.py run --trace deadlock_demo
+kernel trace: 154645 thread events, saved runs/deadlock_demo-20261209-025813.kev.gz
+  [critical] Deadlock: A_client → B_server → C_server → A_client
+$ diff -u samples/deadlock_demo.c samples/deadlock_demo_fixed.c
+-                if (MsgSend(coid, "done", 5, reply, sizeof reply) == -1) die("C MsgSend");
++                if (MsgSendPulse(coid, 10, _PULSE_CODE_MINAVAIL, 1) == -1) die("C MsgSendPulse");
+$ python3 host/qnx_doctor.py run --trace deadlock_demo_fixed
+threads: 4, wait-for edges: 0, findings: 0
+$ python3 host/qnx_doctor.py run --trace inversion_demo 1500
+RESULT inversion_demo: high-priority thread waited 1754.0 ms for the mutex
+  [serious] Priority inversion: H_control (prio 30) waited ≥1720 ms on L_logger (prio 10)
+$ python3 host/qnx_doctor.py run --trace inversion_demo_fixed 1500
+RESULT inversion_demo_fixed: high-priority thread waited 252.1 ms for the mutex
+  no deadlock or priority inversion found
+```
+Tutorial claims checked against those runs' data: deadlock annotation at 284 ms (A 284.076, B 284.099, C 284.129 ms),
+fixed run has run/ready/reply/idle segments and no long blocks, inversion_demo_fixed has 223 L_logger run segments at
+prio 30 (the tooltip text). Before/after now shows `A_client ≥ 3,167 ms → 0.10 ms`.
+
+Not verified: the step-1 boot command (QEMU was already running in Joani's terminal and must not be killed) and
+`ssh-keygen`/`ssh-copy-id` (the key was installed earlier with an equivalent command; `ssh-copy-id` exists at
+/usr/bin/ssh-copy-id). `explorer.exe "$(wslpath -w report/index.html)"` ran with exit code 1, which explorer.exe always
+returns; whether the browser window opened I could not see. With a stripped PATH it was "command not found", so it
+relies on WSL adding the Windows folders to PATH (the default).

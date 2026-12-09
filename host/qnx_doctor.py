@@ -690,35 +690,47 @@ def cmd_analyze(a):
     summarize(data)
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--host", default="localhost")
-    p.add_argument("--port", type=int, default=2222)
-    p.add_argument("--user", default="qnxuser")
-    p.add_argument("--interval", type=int, default=50, help="ms between samples")
-    p.add_argument("--samples", type=int, default=60, help="number of samples")
-    p.add_argument("--out", default=os.path.join(ROOT, "report", "data.js"))
-    p.add_argument("--trace", action="store_true",
+def add_common(p, suppress=False):
+    """Options accepted both before and after the subcommand."""
+    d = (lambda v: argparse.SUPPRESS) if suppress else (lambda v: v)
+    p.add_argument("--host", default=d("localhost"), help="target host (default localhost)")
+    p.add_argument("--port", type=int, default=d(2222), help="target ssh port (default 2222, the QEMU forward)")
+    p.add_argument("--user", default=d("qnxuser"), help="target user (default qnxuser)")
+    p.add_argument("--interval", type=int, default=d(50), help="ms between procfs samples (default 50)")
+    p.add_argument("--samples", type=int, default=d(60), help="number of procfs samples (default 60)")
+    p.add_argument("--out", default=d(os.path.join(ROOT, "report", "data.js")),
+                   help="report data file to write (default report/data.js)")
+    p.add_argument("--trace", action="store_true", default=d(False),
                    help="also record a kernel trace with tracelogger for an exact timeline")
-    sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("build").set_defaults(fn=cmd_build)
-    sub.add_parser("index", help="rebuild runs/index.js").set_defaults(
-        fn=lambda a: print(f"runs/index.js: {len(write_index())} runs"))
-    r = sub.add_parser("run")
-    r.add_argument("app")
-    r.add_argument("args", nargs=argparse.REMAINDER)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="qnx_doctor.py", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    add_common(p)
+    sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
+    sp = sub.add_parser("build", help="cross-compile the scanner and samples with qcc")
+    sp.set_defaults(fn=cmd_build)
+    sp = sub.add_parser("index", help="rebuild runs/index.js (the report's list of runs)")
+    sp.set_defaults(fn=lambda a: print(f"runs/index.js: {len(write_index())} runs"))
+    r = sub.add_parser("run", help="deploy a sample to the target, run it, capture, analyze")
+    add_common(r, suppress=True)
     r.add_argument("--keep", action="store_true", help="leave the app running afterwards")
+    r.add_argument("app", help="program in samples/ (built with `build`)")
+    r.add_argument("args", nargs=argparse.REMAINDER, help="arguments for the program")
     r.set_defaults(fn=cmd_run)
-    s = sub.add_parser("scan")
-    s.add_argument("name")
+    s = sub.add_parser("scan", help="capture an app that is already running on the target")
+    add_common(s, suppress=True)
+    s.add_argument("name", help="exact process name on the target")
     s.set_defaults(fn=cmd_scan)
-    z = sub.add_parser("analyze")
-    z.add_argument("raw")
+    z = sub.add_parser("analyze", help="re-analyze a saved capture (runs/*.jsonl) offline")
+    add_common(z, suppress=True)
+    z.add_argument("raw", help="saved scanner capture (.jsonl)")
     z.add_argument("--app", help="exact process name to keep")
-    z.add_argument("--kev", help="tracelogger .kev captured alongside RAW")
+    z.add_argument("--kev", help="tracelogger .kev or .kev.gz captured alongside RAW")
     z.add_argument("--label", help="app label shown in the report (default: --app)")
     z.set_defaults(fn=cmd_analyze)
-    a = p.parse_args()
+    a = p.parse_args(argv)
     a.fn(a)
 
 
