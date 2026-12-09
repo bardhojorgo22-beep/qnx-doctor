@@ -164,3 +164,7 @@ Bugs found and fixed while doing this (all on the same captures, re-analyzed off
 
 All raw captures are committed in `runs/*.jsonl` with the generated `runs/*.js`. Schema check of every generated file: OK.
 Not yet checked: rendering of report/index.html with the real data (no browser in WSL).
+
+## 2026-12-09 02:45 - Step 4 plan (time box 45 min, until 03:30; fallback = procfs-sampled timeline)
+
+Plan: capture a .kev with `tracelogger` on the target (instrumented kernel `procnto-smp-instr`), scp it to the host, decode it with the SDP's host-side `traceprinter` (`~/qnx800/host/linux/x86_64/usr/bin/traceprinter`) and parse the THREAD state-change events (TH*/THRUNNING etc.) in Python into `timeline`; if traceprinter's text is not parseable, fall back to a small target-side C decoder using libtraceparser (`sys/traceparser.h`).
