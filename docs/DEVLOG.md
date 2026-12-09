@@ -222,3 +222,36 @@ deadlock, and set `meta.method` to "procfs sampling ...". (That test run was del
 
 Sizes: a 3 s trace is ~4.8 MB .kev, 1.3 MB gzipped; traced data.js ~90 KB (about 1500 segments, real sub-ms preemptions
 by the clock threads, not smoothed).
+
+## 2026-12-09 - Step 5: report page
+
+Changes:
+- `send` is now its own state (trace `THSEND` / procfs `SEND`), shown as "Blocked on SEND"; REPLY stays "Blocked on REPLY".
+  This adds one value to the timeline states (`run|ready|send|reply|mutex|idle`); old data files still render.
+- Timeline is drawn from the kernel trace when the run has one; tooltips show the priority at that moment
+  (e.g. "L_logger at prio 30 (base 10)"); span annotations are drawn as bands; time ticks adapt to the duration.
+- New "Delay per thread" chart: stacked SEND/REPLY/mutex/ready time per thread, largest blocked total first; table view.
+- New "Before and after the fix": the latest buggy run vs the latest fixed run for each demo (kernel-traced runs preferred),
+  with the longest single block, findings and the app's own RESULT line (stored as `meta.appOutput` from now on).
+- Run dropdown: `runs/index.js` (written by the host tool after each run, or `qnx_doctor.py index`) lists all saved runs;
+  choosing one loads `runs/<file>.js` with a script tag (works from `file://`), and `#run=<file>` in the URL preselects one.
+- Threads whose only SEND/REPLY waits are on procnto (a parent in `waitpid()`) get `waitsOn: "procnto"` and are left out of
+  the "longest block" numbers. Without this the deadlock headline named the parent process, which is idle, not stuck.
+
+All 12 saved runs re-analyzed offline from their raw `.jsonl` (+ `.kev.gz`) so they use the new state.
+
+Test: headless Windows Chrome from WSL (`/mnt/c/Program Files/Google/Chrome/Application/chrome.exe --headless=new
+--screenshot ...`, script `.work/shot.sh`, profile kept in the repo's ignored `.work/`). No node/Chromium in WSL.
+Screenshots checked by eye:
+- `report/index.html` (traced inversion_demo, dark): finding, timeline with the 1,753 ms "priority inversion" band, delay chart
+  (H_control 1,753 ms mutex), graph main -JOIN-> H_control -MUTEX-> L_logger, before/after for all three demos:
+  `A_client ≥ 2,207 ms (never recovered) → 0.10 ms`, `H_control 1,753 ms → 253 ms (6.9× shorter)`, `T2_report ≥ 2,397 ms → 85.5 ms`.
+- `#run=deadlock_demo-20261209-024847.js` (light): C_server purple (SEND), A_client/B_server orange (REPLY), 3-cycle in the graph.
+- `#run=deadlock_demo-20261209-023550.js` (sampled run): renders, method line says "procfs sampling".
+Fixed after the first screenshot: delay label ignored ready time ("0.032 ms blocked" next to a long ready bar), axis showed
+"0.000", graph had empty space, parent process topped the delay chart.
+Not tested: the dropdown's change event by clicking (headless screenshots cannot click). It uses the same load() as the
+`#run=` path that was tested. Chrome printed no console errors with `--enable-logging=stderr`, but I could not confirm that
+console capture works in this setup, so "no JS errors" rests on the pages rendering fully.
+Note: the 6251 ms / 250.9 ms numbers from step 2 were manual runs with a 6000 ms hog and no saved capture; the before/after
+view shows the saved traced runs (1500 ms hog): 1,753 ms vs 253 ms.

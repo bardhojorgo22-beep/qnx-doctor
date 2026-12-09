@@ -12,7 +12,8 @@ window.QNX_DOCTOR_DATA = {
   {
    "id": "p11948062t1",
    "name": "deadlock_demo.1",
-   "prio": 10
+   "prio": 10,
+   "waitsOn": "procnto"
   },
   {
    "id": "p11960353t1",
@@ -173,7 +174,7 @@ window.QNX_DOCTOR_DATA = {
    [
     288.84,
     2495.722,
-    "reply",
+    "send",
     10
    ]
   ]

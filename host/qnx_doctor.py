@@ -34,7 +34,9 @@ SCANNER = os.path.join(ROOT, "scanner", "qnx_doctor_scan")
 RUNS = os.path.join(ROOT, "runs")
 
 # QNX state name (sys/states.h) -> report state (run | ready | reply | mutex | idle)
-STATE_MAP = {"RUNNING": "run", "READY": "ready", "SEND": "reply", "REPLY": "reply", "MUTEX": "mutex"}
+STATE_MAP = {"RUNNING": "run", "READY": "ready", "SEND": "send", "REPLY": "reply", "MUTEX": "mutex"}
+BLOCKED_STATES = ("send", "reply", "mutex")
+WORK = os.path.join(ROOT, ".work")                 # scratch files, gitignored
 BLOCKING = {"SEND", "REPLY", "MUTEX", "JOIN"}
 
 
@@ -200,7 +202,7 @@ def cycle_order(knot, edges):
 
 TRACE_EVENT = re.compile(r"^t:0x([0-9a-f]+) CPU:(\d+) THREAD\s+:TH(\w+)\s+pid:(\d+) tid:(\d+)(?: priority:(\d+))?")
 # tracelogger THREAD-class state names -> report states
-TRACE_STATE = {"RUNNING": "run", "READY": "ready", "SEND": "reply", "REPLY": "reply", "MUTEX": "mutex"}
+TRACE_STATE = {"RUNNING": "run", "READY": "ready", "SEND": "send", "REPLY": "reply", "MUTEX": "mutex"}
 TRACE_END = {"DEAD", "DESTROY"}
 TRACE_NOT_STATE = {"CREATE"}
 
@@ -314,7 +316,7 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
             k, st = tid_key(t), STATE_MAP.get(t["state_name"], "idle")
             start = t_ms
             segs = timeline.setdefault(k, [])
-            if st in ("reply", "mutex") and t.get("blocked_ns"):
+            if st in BLOCKED_STATES and t.get("blocked_ns"):
                 # the kernel says when this block began; use it (but never before the previous sample)
                 since = t_ms - t["blocked_ns"] / 1e6
                 prev_t = samples[i - 1][0] if i > 0 else 0.0
@@ -397,7 +399,7 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
                               f" for {m.get('blocked_ns', 0) / 1e6:.0f} ms" for m in members)
                   + f" (sample at {graph_t:.0f} ms), so the cycle closed at about {formed:.0f} ms.")
         if trace:
-            starts = [trace_block(k, "reply" if by_key[k]["state_name"] in ("SEND", "REPLY") else "mutex", graph_t)
+            starts = [trace_block(k, STATE_MAP.get(by_key[k]["state_name"], "idle"), graph_t)
                       for k in order]
             if all(starts):
                 last = max(starts, key=lambda sg: sg[0])
@@ -483,7 +485,20 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
     sev = {"critical": 0, "serious": 1, "warning": 2}
     findings.sort(key=lambda f: sev[f["severity"]])
 
-    threads = [{"id": k, "name": names[k], "prio": info[k]["real_prio"]} for k in sorted(info)]
+    # threads whose every observed SEND/REPLY wait is on procnto (pid 1), e.g. a parent in waitpid():
+    # normal idling, so the before/after headline leaves them out
+    kernel_only = {}
+    for _, s in samples:
+        for t in s.values():
+            if t["state_name"] in ("SEND", "REPLY"):
+                k = tid_key(t)
+                kernel_only[k] = kernel_only.get(k, True) and t.get("wait", {}).get("pid") == 1
+    threads = []
+    for k in sorted(info):
+        th = {"id": k, "name": names[k], "prio": info[k]["real_prio"]}
+        if kernel_only.get(k):
+            th["waitsOn"] = "procnto"
+        threads.append(th)
     target = f"{meta.get('host', '?')} - {meta.get('sysname', 'QNX')} {meta.get('release', '?')} - {meta.get('machine', '?')}"
     return {
         "meta": {
@@ -511,6 +526,53 @@ def write_js(data, out):
         f.write("window.QNX_DOCTOR_DATA = ")
         json.dump(data, f, indent=1, ensure_ascii=False)
         f.write(";\n")
+
+
+def headline(data):
+    """Numbers for the before/after view: the longest single block of any thread."""
+    best = None
+    names = {t["id"]: t["name"] for t in data["threads"]}
+    skip = {t["id"] for t in data["threads"] if t.get("waitsOn") == "procnto"}
+    for k, segs in data["timeline"].items():
+        if k in skip:
+            continue
+        for seg in segs:
+            if seg[2] in BLOCKED_STATES and (best is None or seg[1] - seg[0] > best[1]):
+                best = (k, seg[1] - seg[0], seg[2], seg[1] >= data["meta"]["durationMs"] - 1)
+    sev = {"critical": 0, "serious": 0, "warning": 0}
+    for f in data["findings"]:
+        sev[f["severity"]] += 1
+    out = {"findings": sev, "titles": [f["title"] for f in data["findings"]]}
+    if best:
+        out["longestBlock"] = {"thread": names.get(best[0], best[0]), "ms": round(best[1], 1),
+                               "state": best[2], "stillBlockedAtEnd": best[3]}
+    return out
+
+
+def write_index():
+    """runs/index.js: the list of saved runs for the report's dropdown and before/after view."""
+    import glob
+    entries = []
+    for js in sorted(glob.glob(os.path.join(RUNS, "*.js"))):
+        if os.path.basename(js) == "index.js":
+            continue
+        with open(js) as f:
+            txt = f.read()
+        data = json.loads(txt[txt.index("=") + 1:].strip().rstrip(";"))
+        m = data["meta"]
+        app = m["app"].split()[0]
+        entries.append({
+            "file": os.path.basename(js), "app": m["app"], "demo": app.replace("_fixed", ""),
+            "fixed": app.endswith("_fixed"), "traced": m.get("method", "").startswith("kernel trace"),
+            "capturedAt": m.get("capturedAt"), "durationMs": m["durationMs"], "method": m.get("method", ""),
+            "appResult": [l for l in m.get("appOutput", []) if l.startswith("RESULT")],
+            **headline(data)})
+    with open(os.path.join(RUNS, "index.js"), "w") as f:
+        f.write("// Generated by host/qnx_doctor.py: the saved runs in this folder. Do not edit.\n")
+        f.write("window.QNX_DOCTOR_RUNS = ")
+        json.dump(entries, f, indent=1, ensure_ascii=False)
+        f.write(";\n")
+    return entries
 
 
 def summarize(data):
@@ -562,7 +624,7 @@ def fetch_trace(t, dest):
     return r.stdout
 
 
-def finish(a, name, raw, label, t=None):
+def finish(a, name, raw, label, t=None, app_log=""):
     stamp = time.strftime("%Y%m%d-%H%M%S")
     trace = None
     if a.trace:
@@ -581,8 +643,11 @@ def finish(a, name, raw, label, t=None):
         f.write(raw)
     meta, samples = parse(raw.splitlines())
     data = analyze(meta, samples, app=name, interval=a.interval, run_label=label, trace=trace)
+    if app_log:
+        data["meta"]["appOutput"] = app_log.rstrip().splitlines()[-30:]
     write_js(data, a.out)
     write_js(data, os.path.join(RUNS, f"{name}-{stamp}.js"))
+    write_index()
     summarize(data)
     print(f"report data: {os.path.relpath(a.out)}  (raw capture: runs/{name}-{stamp}.jsonl)")
 
@@ -597,7 +662,7 @@ def cmd_run(a):
     raw, app_log = capture(t, a, a.app, launch)
     if app_log.strip():
         print("--- app output on target ---\n" + app_log.rstrip() + "\n---")
-    finish(a, a.app, raw, " ".join([a.app] + a.args), t)
+    finish(a, a.app, raw, " ".join([a.app] + a.args), t, app_log)
 
 
 def cmd_scan(a):
@@ -614,12 +679,13 @@ def cmd_analyze(a):
     if a.kev:
         tp, kev = find_traceprinter(), a.kev
         if kev.endswith(".gz"):
-            import gzip, tempfile
-            tmp = tempfile.NamedTemporaryFile(suffix=".kev", delete=False)
-            tmp.write(gzip.open(kev).read()); tmp.close()
-            kev = tmp.name
+            import gzip
+            os.makedirs(WORK, exist_ok=True)
+            kev = os.path.join(WORK, os.path.basename(kev)[:-3])
+            with open(kev, "wb") as f:
+                f.write(gzip.open(a.kev).read())
         trace = parse_trace(subprocess.run([tp, "-f", kev], capture_output=True, text=True, check=True).stdout)
-    data = analyze(meta, samples, app=a.app, interval=meta.get("interval_ms"), run_label=a.app, trace=trace)
+    data = analyze(meta, samples, app=a.app, interval=meta.get("interval_ms"), run_label=a.label or a.app, trace=trace)
     write_js(data, a.out)
     summarize(data)
 
@@ -636,6 +702,8 @@ def main():
                    help="also record a kernel trace with tracelogger for an exact timeline")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("build").set_defaults(fn=cmd_build)
+    sub.add_parser("index", help="rebuild runs/index.js").set_defaults(
+        fn=lambda a: print(f"runs/index.js: {len(write_index())} runs"))
     r = sub.add_parser("run")
     r.add_argument("app")
     r.add_argument("args", nargs=argparse.REMAINDER)
@@ -648,6 +716,7 @@ def main():
     z.add_argument("raw")
     z.add_argument("--app", help="exact process name to keep")
     z.add_argument("--kev", help="tracelogger .kev captured alongside RAW")
+    z.add_argument("--label", help="app label shown in the report (default: --app)")
     z.set_defaults(fn=cmd_analyze)
     a = p.parse_args()
     a.fn(a)

@@ -8,3 +8,4 @@ hello/hello
 *.jsonl
 !runs/*.jsonl
 __pycache__/
+.work/
