@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QNX Doctor report</title>
+<style>
+  :root { color-scheme: light dark; }
+  .viz-root {
+    --page:#f9f9f9; --surface:#ffffff; --ink:#191919; --ink2:#666666;
+    --grid:#e7e7e7; --axis:#c2c2c2; --ring:rgba(11,11,11,.10);
+    --s-run:#257de0; --s-reply:#f47230; --s-mutex:#00b894; --s-ready:#f2a600; --s-idle:#e7e7e7;
+    --crit:#dc3c3d; --serious:#f18a59; --warn:#fbb315;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    background: var(--page); color: var(--ink); margin:0; padding:24px; min-height:100vh;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c;
+      --grid:#303030; --axis:#474747; --ring:rgba(255,255,255,.10);
+      --s-run:#338ced; --s-reply:#e76624; --s-mutex:#00a888; --s-ready:#d28e05; --s-idle:#303030;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    --page:#0b0b0b; --surface:#191919; --ink:#efefef; --ink2:#9c9c9c;
+    --grid:#303030; --axis:#474747; --ring:rgba(255,255,255,.10);
+    --s-run:#338ced; --s-reply:#e76624; --s-mutex:#00a888; --s-ready:#d28e05; --s-idle:#303030;
+  }
+  .wrap { max-width: 1000px; margin: 0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 0 0 4px; }
+  .sub { color: var(--ink2); font-size: 13px; }
+  .banner { margin:16px 0; padding:10px 14px; border-radius:8px; background:var(--surface); box-shadow:0 0 0 1px var(--ring); font-size:13px; }
+  .card { background:var(--surface); border-radius:12px; box-shadow:0 0 0 1px var(--ring); padding:18px; margin:16px 0; }
+  .kpis { display:grid; grid-template-columns: repeat(auto-fit,minmax(170px,1fr)); gap:12px; margin:16px 0; }
+  .kpi { background:var(--surface); border-radius:12px; box-shadow:0 0 0 1px var(--ring); padding:14px 16px; }
+  .kpi .v { font-size:34px; font-weight:600; line-height:1.1; }
+  .kpi .l { font-size:13px; color:var(--ink2); margin-top:4px; }
+  .legend { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:var(--ink2); margin:8px 0 4px; }
+  .legend i { display:inline-block; width:12px; height:12px; border-radius:3px; margin-right:6px; vertical-align:-2px; }
+  svg { width:100%; height:auto; display:block; }
+  svg text { fill: var(--ink2); font-size: 11px; font-family: inherit; }
+  svg text.halo { paint-order: stroke; stroke: var(--surface); stroke-width: 4px; }
+  svg text.strong { fill: var(--ink); font-size:12px; }
+  .grid line { stroke: var(--grid); stroke-width:1; }
+  .seg:hover, .seg:focus { filter: brightness(1.15); outline:none; }
+  button { font: inherit; font-size:12px; background:var(--surface); color:var(--ink); border:1px solid var(--axis); border-radius:6px; padding:5px 10px; cursor:pointer; }
+  button[aria-pressed="true"] { border-color: var(--s-run); box-shadow: 0 0 0 1px var(--s-run); }
+  .finding { display:flex; gap:12px; padding:12px 0; border-top:1px solid var(--grid); }
+  .finding:first-child { border-top:0; }
+  .sev { flex:0 0 auto; font-size:11px; font-weight:600; padding:2px 8px; border-radius:99px; height:fit-content; color:#fff; }
+  .sev.critical { background:var(--crit); } .sev.serious { background:var(--serious); color:#0b0b0b; } .sev.warning { background:var(--warn); color:#0b0b0b; }
+  .finding b { font-size:14px; } .finding p { margin:4px 0 0; font-size:13px; color:var(--ink2); }
+  .finding .fix { color: var(--ink); }
+  table { border-collapse:collapse; width:100%; font-size:12px; font-variant-numeric: tabular-nums; }
+  th, td { text-align:left; padding:6px 8px; border-top:1px solid var(--grid); }
+  th { color:var(--ink2); font-weight:500; }
+  #tip { position:fixed; pointer-events:none; background:var(--surface); color:var(--ink); border-radius:8px; box-shadow:0 0 0 1px var(--ring), 0 6px 20px rgba(0,0,0,.18); padding:8px 10px; font-size:12px; display:none; z-index:10; }
+  #tip .val { font-weight:600; font-size:13px; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<div class="viz-root" id="root">
+<div class="wrap">
+  <header>
+    <div>
+      <h1>QNX Doctor report</h1>
+      <div class="sub" id="meta"></div>
+    </div>
+    <div>
+      <button id="themeBtn" type="button">Toggle theme</button>
+    </div>
+  </header>
+
+  <div class="banner" id="sampleBanner" hidden>Sample data. This page is showing made-up numbers so the layout can be reviewed. Real runs replace <code>data.js</code> with measurements from a QNX target.</div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <section class="card">
+    <h2>Thread states over time</h2>
+    <div class="sub">Each row is one thread, highest priority on top. Hover or focus a block for details.</div>
+    <div class="legend" id="tlLegend"></div>
+    <div id="timeline"></div>
+    <button id="tlTableBtn" type="button" aria-pressed="false">Table view</button>
+    <div id="tlTable" class="hidden"></div>
+  </section>
+
+  <section class="card">
+    <h2>Wait-for graph</h2>
+    <div class="sub">An arrow means "is blocked waiting on". A closed loop is a deadlock. Cycle edges are drawn thick.</div>
+    <div id="graph"></div>
+    <button id="gTableBtn" type="button" aria-pressed="false">Table view</button>
+    <div id="gTable" class="hidden"></div>
+  </section>
+
+  <section class="card">
+    <h2>Findings</h2>
+    <div id="findings"></div>
+  </section>
+</div>
+<div id="tip" role="status"></div>
+</div>
+
+<script src="data.js"></script>
+<script>
+(function () {
+  var D = window.QNX_DOCTOR_DATA;
+  var NS = "http://www.w3.org/2000/svg";
+  var STATES = [
+    { k: "run",   label: "Running",             css: "--s-run" },
+    { k: "ready", label: "Ready (preempted)",   css: "--s-ready" },
+    { k: "reply", label: "Blocked on REPLY",    css: "--s-reply" },
+    { k: "mutex", label: "Blocked on mutex",    css: "--s-mutex" },
+    { k: "idle",  label: "Idle",                css: "--s-idle" }
+  ];
+  var byKey = {}; STATES.forEach(function (s) { byKey[s.k] = s; });
+
+  function el(name, attrs, parent) {
+    var n = document.createElementNS(NS, name);
+    for (var a in attrs) n.setAttribute(a, attrs[a]);
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+  function h(tag, text, parent, cls) {
+    var n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    if (cls) n.className = cls;
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+  var tip = document.getElementById("tip");
+  function showTip(evt, lines) {
+    tip.textContent = "";
+    var v = h("div", lines[0], tip, "val");
+    for (var i = 1; i < lines.length; i++) h("div", lines[i], tip);
+    tip.style.display = "block";
+    var x = evt.clientX + 14, y = evt.clientY + 14;
+    if (x + 220 > window.innerWidth) x = evt.clientX - 230;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }
+  function hideTip() { tip.style.display = "none"; }
+  function focusTip(node, lines) {
+    var r = node.getBoundingClientRect();
+    showTip({ clientX: r.left + r.width / 2, clientY: r.bottom }, lines);
+  }
+
+  // meta + banner
+  document.getElementById("meta").textContent = D.meta.app + " · " + D.meta.target + " · " + D.meta.durationMs + " ms traced";
+  if (D.meta.sample) document.getElementById("sampleBanner").hidden = false;
+
+  // KPIs
+  var crit = D.findings.filter(function (f) { return f.severity === "critical"; }).length;
+  var blockedMs = 0;
+  Object.keys(D.timeline).forEach(function (t) {
+    D.timeline[t].forEach(function (s) { if (s[2] === "reply" || s[2] === "mutex") blockedMs += s[1] - s[0]; });
+  });
+  var k = document.getElementById("kpis");
+  [[String(crit), "critical findings"], [String(D.findings.length), "findings in total"],
+   [String(D.threads.length), "threads traced"], [blockedMs + " ms", "total blocked time"]].forEach(function (p) {
+    var d = h("div", null, k, "kpi"); h("div", p[0], d, "v"); h("div", p[1], d, "l");
+  });
+
+  // legend
+  var lg = document.getElementById("tlLegend");
+  STATES.forEach(function (s) {
+    var sp = h("span", null, lg); var i = document.createElement("i");
+    i.style.background = "var(" + s.css + ")"; sp.appendChild(i); sp.appendChild(document.createTextNode(s.label));
+  });
+
+  // timeline
+  (function () {
+    var L = 90, R = 16, T = 12, rowH = 30, bar = 18, W = 900;
+    var rows = D.threads.slice().sort(function (a, b) { return b.prio - a.prio; });
+    var Hh = T + rows.length * rowH + 34;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + Hh, role: "img", "aria-label": "Thread state timeline" }, null);
+    var maxT = D.meta.durationMs;
+    function X(t) { return L + (t / maxT) * (W - L - R); }
+    var g = el("g", { "class": "grid" }, svg);
+    for (var t = 0; t <= maxT; t += 200) {
+      el("line", { x1: X(t), x2: X(t), y1: T, y2: T + rows.length * rowH }, g);
+      var tx = el("text", { x: X(t), y: T + rows.length * rowH + 16, "text-anchor": "middle" }, svg); tx.textContent = t;
+    }
+    var ax = el("text", { x: W - R, y: Hh - 4, "text-anchor": "end" }, svg); ax.textContent = "time (ms)";
+    rows.forEach(function (th, i) {
+      var y = T + i * rowH;
+      var lab = el("text", { x: L - 8, y: y + rowH / 2 + 4, "text-anchor": "end", "class": "strong" }, svg);
+      lab.textContent = th.name;
+      var pr = el("text", { x: L - 8, y: y + rowH / 2 + 16, "text-anchor": "end" }, svg);
+      pr.textContent = "prio " + th.prio; pr.setAttribute("font-size", "9");
+      (D.timeline[th.id] || []).forEach(function (s) {
+        var st = byKey[s[2]];
+        var x0 = X(s[0]), w = Math.max(1, X(s[1]) - X(s[0]) - 2);
+        var r = el("rect", { x: x0, y: y + (rowH - bar) / 2, width: w, height: bar, rx: 3, "class": "seg", tabindex: 0,
+          fill: "var(" + st.css + ")", "aria-label": th.name + " " + st.label + " " + s[0] + " to " + s[1] + " ms" }, svg);
+        var lines = [st.label, th.name + " (prio " + th.prio + ")", s[0] + "–" + s[1] + " ms · " + (s[1] - s[0]) + " ms long"];
+        r.addEventListener("pointermove", function (e) { showTip(e, lines); });
+        r.addEventListener("pointerleave", hideTip);
+        r.addEventListener("focus", function () { focusTip(r, lines); });
+        r.addEventListener("blur", hideTip);
+      });
+    });
+    // annotations
+    D.annotations.forEach(function (a) {
+      if (a.type === "point") {
+        el("line", { x1: X(a.t), x2: X(a.t), y1: T - 4, y2: T + rows.length * rowH, stroke: "var(--crit)", "stroke-width": 2 }, svg);
+        var tt = el("text", { x: X(a.t) + 4, y: T + 6, "class": "strong" }, svg); tt.textContent = a.label;
+      }
+    });
+    document.getElementById("timeline").appendChild(svg);
+
+    // table twin
+    var tb = document.getElementById("tlTable"); var tbl = h("table", null, tb);
+    var hr = h("tr", null, h("thead", null, tbl));
+    ["Thread", "Priority", "State", "From (ms)", "To (ms)", "Length (ms)"].forEach(function (c) { h("th", c, hr); });
+    var body = h("tbody", null, tbl);
+    rows.forEach(function (th) {
+      (D.timeline[th.id] || []).forEach(function (s) {
+        var tr = h("tr", null, body);
+        [th.name, th.prio, byKey[s[2]].label, s[0], s[1], s[1] - s[0]].forEach(function (c) { h("td", String(c), tr); });
+      });
+    });
+  })();
+
+  // wait-for graph
+  (function () {
+    var W = 900, Hh = 330, cx = W / 2, cy = 165;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + Hh, role: "img", "aria-label": "Wait-for graph" }, null);
+    var defs = el("defs", {}, svg);
+    function marker(id, color) {
+      var m = el("marker", { id: id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto-start-reverse" }, defs);
+      el("path", { d: "M0,0 L10,5 L0,10 z", fill: color }, m);
+    }
+    marker("arrCrit", "var(--crit)"); marker("arrNorm", "var(--ink2)");
+    // place nodes: cycle members on a circle, others outside
+    var inCycle = {}; D.waitFor.forEach(function (e) { if (e.cycle) { inCycle[e.from] = 1; inCycle[e.to] = 1; } });
+    var cyc = D.threads.filter(function (t) { return inCycle[t.id]; });
+    var others = D.threads.filter(function (t) { return !inCycle[t.id]; });
+    var pos = {};
+    cyc.forEach(function (t, i) {
+      var a = -Math.PI / 2 + i * 2 * Math.PI / cyc.length;
+      pos[t.id] = { x: cx - 120 + 120 * Math.cos(a), y: cy + 105 * Math.sin(a) };
+    });
+    var oy = [270, 165, 60]; others.forEach(function (t, i) { pos[t.id] = { x: 90, y: oy[i % 3] }; });
+    var NR = 30;
+    D.waitFor.forEach(function (e) {
+      var a = pos[e.from], b = pos[e.to]; if (!a || !b) return;
+      var dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
+      var ux = dx / d, uy = dy / d;
+      var x1 = a.x + ux * NR, y1 = a.y + uy * NR, x2 = b.x - ux * (NR + 4), y2 = b.y - uy * (NR + 4);
+      var p = el("line", { x1: x1, y1: y1, x2: x2, y2: y2, stroke: e.cycle ? "var(--crit)" : "var(--ink2)",
+        "stroke-width": e.cycle ? 3 : 1.5, "marker-end": "url(#" + (e.cycle ? "arrCrit" : "arrNorm") + ")" }, svg);
+      var m = el("text", { x: (x1 + x2) / 2 + uy * -10, y: (y1 + y2) / 2 + ux * 10, "text-anchor": "middle", "class": "halo" }, svg);
+      m.textContent = e.kind;
+    });
+    D.threads.forEach(function (t) {
+      var p = pos[t.id]; if (!p) return;
+      var g = el("g", { tabindex: 0, "class": "seg", "aria-label": t.name + " priority " + t.prio }, svg);
+      el("circle", { cx: p.x, cy: p.y, r: NR, fill: "var(--surface)", stroke: inCycle[t.id] ? "var(--crit)" : "var(--axis)", "stroke-width": 2 }, g);
+      var n = el("text", { x: p.x, y: p.y + 1, "text-anchor": "middle", "class": "strong" }, g); n.textContent = t.name;
+      var q = el("text", { x: p.x, y: p.y + 14, "text-anchor": "middle" }, g); q.textContent = "prio " + t.prio; q.setAttribute("font-size", "9");
+      var lines = [t.name, "priority " + t.prio, inCycle[t.id] ? "part of a deadlock cycle" : "not in a cycle"];
+      g.addEventListener("pointermove", function (e) { showTip(e, lines); });
+      g.addEventListener("pointerleave", hideTip);
+      g.addEventListener("focus", function () { focusTip(g, lines); });
+      g.addEventListener("blur", hideTip);
+    });
+    document.getElementById("graph").appendChild(svg);
+
+    var tb = document.getElementById("gTable"); var tbl = h("table", null, tb);
+    var hr = h("tr", null, h("thead", null, tbl));
+    ["Waiting thread", "Waiting on", "Kind", "In deadlock cycle"].forEach(function (c) { h("th", c, hr); });
+    var body = h("tbody", null, tbl);
+    D.waitFor.forEach(function (e) {
+      var tr = h("tr", null, body);
+      [e.from, e.to, e.kind, e.cycle ? "yes" : "no"].forEach(function (c) { h("td", c, tr); });
+    });
+  })();
+
+  // findings (icon + label, never color alone)
+  var fd = document.getElementById("findings");
+  var icon = { critical: "■ ", serious: "▲ ", warning: "● " };
+  D.findings.forEach(function (f) {
+    var row = h("div", null, fd, "finding");
+    h("span", icon[f.severity] + f.severity.toUpperCase(), row, "sev " + f.severity);
+    var box = h("div", null, row);
+    h("b", f.title, box); h("p", f.detail, box);
+    var fx = h("p", null, box, "fix"); fx.appendChild(document.createTextNode("Suggested fix: " + f.fix));
+  });
+
+  // toggles
+  function toggle(btnId, viewId, chartId) {
+    var b = document.getElementById(btnId);
+    b.addEventListener("click", function () {
+      var on = b.getAttribute("aria-pressed") !== "true";
+      b.setAttribute("aria-pressed", String(on));
+      document.getElementById(viewId).classList.toggle("hidden", !on);
+      document.getElementById(chartId).classList.toggle("hidden", on);
+    });
+  }
+  toggle("tlTableBtn", "tlTable", "timeline");
+  toggle("gTableBtn", "gTable", "graph");
+
+  var root = document.getElementById("root");
+  document.getElementById("themeBtn").addEventListener("click", function () {
+    var cur = document.documentElement.getAttribute("data-theme");
+    var dark = cur ? cur === "dark" : window.matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.setAttribute("data-theme", dark ? "light" : "dark");
+  });
+})();
+</script>
+</body>
+</html>
