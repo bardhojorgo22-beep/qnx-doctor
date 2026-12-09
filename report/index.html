@@ -134,7 +134,7 @@
 
   <section class="card" id="baCard">
     <h2>Before and after the fix</h2>
-    <div class="sub">For each demo: the latest saved run of the buggy program next to the latest run of its fixed version. Numbers come from the saved runs in <code>runs/</code>.</div>
+    <div class="sub">For each demo: the newest saved run of the buggy program next to the newest run of its fixed version with the same arguments (kernel-traced runs first; scans of an already running app are left out). Numbers come from the saved runs in <code>runs/</code>.</div>
     <div id="ba"></div>
   </section>
 </div>
@@ -245,12 +245,12 @@
     D.threads.forEach(function (t) {
       if (t.waitsOn === "procnto") return;
       (D.timeline[t.id] || []).forEach(function (s) {
-        if (BLOCKED.indexOf(s[2]) >= 0 && (!worst || s[1] - s[0] > worst.ms)) worst = { ms: s[1] - s[0], t: t.name };
+        if (BLOCKED.indexOf(s[2]) >= 0 && (!worst || s[1] - s[0] > worst.ms)) worst = { ms: s[1] - s[0], t: t.name, open: s[0] <= 0 || s[1] >= D.meta.durationMs - 1 };
       });
     });
     [[String(crit), "critical findings"], [String(D.findings.length), "findings in total"],
      [String(D.threads.length), "threads in the app"],
-     [worst ? fmt(worst.ms) + " ms" : "0 ms", worst ? "longest single block (" + worst.t + ")" : "longest single block"]
+     [worst ? (worst.open ? "≥ " : "") + fmt(worst.ms) + " ms" : "0 ms", worst ? "longest single block (" + worst.t + ")" : "longest single block"]
     ].forEach(function (p) {
       var d = h("div", null, k, "kpi"); h("div", p[0], d, "v"); h("div", p[1], d, "l");
     });
@@ -474,24 +474,34 @@
   (function () {
     var box = document.getElementById("ba");
     if (!RUNS.length) { h("p", "No saved runs found (runs/index.js is missing).", box, "sub"); return; }
-    var demos = {};
+    // pair a buggy and a fixed run of the same demo with the same arguments (scans of an already running app are
+    // not controlled runs and are left out); per demo, prefer kernel-traced pairs, then the newest
+    var groups = {};
     RUNS.forEach(function (e) {
-      var d = demos[e.demo] = demos[e.demo] || {};
-      var side = e.fixed ? "fixed" : "buggy", cur = d[side];
-      // prefer kernel-traced runs, then the newest
-      if (!cur || (e.traced && !cur.traced) || (e.traced === cur.traced && (e.capturedAt || 0) > (cur.capturedAt || 0))) d[side] = e;
+      if (e.scan) return;
+      var g = groups[e.demo + "\u0000" + (e.args || "")] = groups[e.demo + "\u0000" + (e.args || "")] || { demo: e.demo };
+      var side = e.fixed ? "fixed" : "buggy", cur = g[side];
+      if (!cur || (e.traced && !cur.traced) || (e.traced === cur.traced && (e.capturedAt || 0) > (cur.capturedAt || 0))) g[side] = e;
+    });
+    var demos = {};
+    Object.keys(groups).forEach(function (key) {
+      var g = groups[key], cur = demos[g.demo];
+      if (!g.buggy || !g.fixed) return;
+      var traced = g.buggy.traced && g.fixed.traced, newest = Math.max(g.buggy.capturedAt || 0, g.fixed.capturedAt || 0);
+      if (!cur || (traced && !cur.traced) || (traced === cur.traced && newest > cur.newest))
+        demos[g.demo] = { buggy: g.buggy, fixed: g.fixed, traced: traced, newest: newest };
     });
     Object.keys(demos).sort().forEach(function (name) {
       var d = demos[name];
-      if (!d.buggy || !d.fixed) return;
       var sec = h("div", null, box, "demo");
-      h("h3", name + "  vs  " + name + "_fixed", sec);
+      h("h3", d.buggy.app + "  vs  " + d.fixed.app, sec);
       var bl = d.buggy.longestBlock, fl = d.fixed.longestBlock;
       if (bl) {
         var after = fl ? fl.ms : 0;
-        var txt = bl.thread + " blocked " + (bl.stillBlockedAtEnd ? "≥ " : "") + fmt(bl.ms) + " ms" +
-          (bl.stillBlockedAtEnd ? " (never recovered)" : "") + " → " + fmt(after) + " ms after the fix" +
-          (after > 0 && !bl.stillBlockedAtEnd ? " (" + (bl.ms / after).toFixed(1) + "× shorter)" : "") + ".";
+        var open = bl.stillBlockedAtEnd || bl.blockedAtStart;   // the real wait is longer than the capture shows
+        var txt = bl.thread + " blocked " + (open ? "≥ " : "") + fmt(bl.ms) + " ms" +
+          (bl.stillBlockedAtEnd ? " (never recovered)" : "") + " → " + (fl && (fl.stillBlockedAtEnd || fl.blockedAtStart) ? "≥ " : "") + fmt(after) + " ms after the fix" +
+          (after > 0 && !open ? " (" + (bl.ms / after).toFixed(1) + "× shorter)" : "") + ".";
         h("p", txt, sec, "headline");
       }
       var grid = h("div", null, sec, "ba");
@@ -499,8 +509,9 @@
         var e = p[1], s = h("div", null, grid, "side");
         h("div", p[0] === "buggy" ? "Before (buggy)" : "After (fixed)", s, "tag");
         var lb = e.longestBlock;
-        h("div", lb ? (lb.stillBlockedAtEnd ? "≥ " : "") + fmt(lb.ms) + " ms" : "0 ms", s, "big");
+        h("div", lb ? (lb.stillBlockedAtEnd || lb.blockedAtStart ? "≥ " : "") + fmt(lb.ms) + " ms" : "0 ms", s, "big");
         h("div", lb ? "longest block: " + lb.thread + " on " + (byKey[lb.state] || byKey.idle).label.replace("Blocked on ", "") +
+          (lb.blockedAtStart ? ", already blocked when the capture began" : "") +
           (lb.stillBlockedAtEnd ? ", still blocked when the capture ended" : "") : "no SEND, REPLY or mutex wait seen during the capture", s, "note");
         var f = e.findings, n = f.critical + f.serious + f.warning;
         var fr = h("div", null, s, "note");

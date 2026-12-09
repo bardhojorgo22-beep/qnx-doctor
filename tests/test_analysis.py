@@ -241,6 +241,24 @@ class SavedTrace(unittest.TestCase):
         self.assertAlmostEqual(mutex[0][1] - mutex[0][0], 1753.2, delta=1.0)
         self.assertIn("waited 1753 ms", d["findings"][0]["title"])
 
+    def test_wait_that_began_before_a_scan_uses_procfs_start(self):
+        # scan --trace joined a running inversion_demo 4000; the app measured H's wait as 4251.3 ms
+        import gzip
+        import subprocess
+        os.makedirs(q.WORK, exist_ok=True)
+        kev = os.path.join(q.WORK, "test-scan.kev")
+        with open(kev, "wb") as f:
+            f.write(gzip.open(os.path.join(RUNS, "inversion_demo-20261209-031259.kev.gz")).read())
+        tr = q.parse_trace(subprocess.run([q.find_traceprinter(), "-f", kev], capture_output=True,
+                                          text=True, check=True).stdout)
+        meta, samples = load_run("inversion_demo-20261209-031259.jsonl")
+        d = q.analyze(meta, samples, app="inversion_demo", trace=tr)
+        title = d["findings"][0]["title"]
+        self.assertIn("waited ≥", title)
+        waited = float(title.split("≥")[1].split(" ms")[0])
+        self.assertGreater(waited, 3653)          # procfs alone already said 3653 ms
+        self.assertLessEqual(waited, 4251.3)      # never more than the app measured
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -497,3 +497,42 @@ Reread `host/qnx_doctor.py` end to end. Found and fixed:
    (`report/sample-data.js`) still said the scanner would overwrite it; fixed.
 
 Tests: `Ran 28 tests ... OK`.
+
+## 2026-12-09 - Review pass 3 (scanner, README claims, scan mode)
+
+Scanner reread (`scanner/qnx_doctor_scan.c`): no bugs found. Notes: `-n` matches substrings (`deadlock_demo` also matches
+`mutex_deadlock_demo`); harmless because the host keeps only the exact process name. `struct _thread_name` has a
+flexible `name_buf` (sys/neutrino.h:478-482); 8 + `_NTO_THREAD_NAME_MAX` (100, neutrino.h:476) fits in
+`procfs_threadctl.data[1024]` (procfs.h:106).
+
+README claims tested that had not been tested in that form:
+```
+$ python3 host/qnx_doctor.py run --trace path/to/my_app --my-flag
+error: path/to/my_app not found                      exit=1  (the flag goes to the app, argparse does not reject it)
+$ ssh qnx 'nohup ./inversion_demo 4000 > inv_bg.log 2>&1 &'
+$ time python3 host/qnx_doctor.py scan --trace --samples 30 inversion_demo
+kernel trace: 67019 thread events, saved runs/inversion_demo-20261209-031259.kev.gz
+  [serious] Priority inversion: H_control (prio 30) waited 1994 ms on L_logger (prio 10)
+real 0m3.777s
+(app on target)  [ 4302.8 ms] H got the mutex after waiting 4251.3 ms
+```
+**Bug found: "waited 1994 ms" was wrong.** H had blocked before the capture began; the trace segment is clamped to 0, so
+the title showed only the traced part, without "≥". Fixed: a mutex wait that starts at the capture start takes
+its start from the kernel's `nsec_since_block` (procfs said 3653 ms at the 1451 ms sample), and the title gets "≥". Now:
+`waited ≥4196 ms` (app: 4251.3 ms, the wait went on after the capture), detail "already blocked on the mutex when the
+capture began (procfs: since about -2203 ms) and stayed blocked until 1993.7 ms (still blocked when the capture ended)".
+Second bug, found by the same run: "still blocked at the end" compared rounded (3-decimal) segment ends with a 1e-6
+tolerance, so it could be missed. Tolerance is now 1e-3. New test: the saved scan run must give "≥" with a value between
+procfs's 3653 ms and the app's 4251.3 ms.
+
+The same "≥" rule now applies to the "longest block" numbers (KPI, before/after): `blockedAtStart` is added to
+runs/index.js. It shows that the fixed mutex demo's 90.3 ms wait started before the first sample (the app starts a
+few ms before sampling begins), so it reads "≥ 90.3 ms". That is accurate, not a regression.
+
+**Before/after pairing.** That scan became the newest buggy inversion run and would have been compared with
+`inversion_demo_fixed 1500`. Scans are now labelled "NAME (scan)" and left out, and buggy/fixed runs are paired only
+when their arguments match (heading now "inversion_demo 1500 vs inversion_demo_fixed 1500"). Screenshot checked and
+copied to docs/img/report-before-after.png.
+
+All 30 saved runs were re-analyzed from raw data: every finding title is unchanged (script compared old and new
+titles: 30× "same"). `python3 -m unittest discover -s tests` → `Ran 29 tests ... OK`.

@@ -5,6 +5,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "deadlock_demo-20261209-023550.js",
   "app": "deadlock_demo",
   "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": false,
   "capturedAt": 1796780318,
@@ -23,7 +25,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "A_client",
    "ms": 3719,
    "state": "reply",
-   "stillBlockedAtEnd": true
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
   }
  },
  {
@@ -31,6 +34,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "deadlock_demo-20261209-024847.js",
   "app": "deadlock_demo",
   "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796781161,
@@ -49,7 +54,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "A_client",
    "ms": 2206.9,
    "state": "reply",
-   "stillBlockedAtEnd": true
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
   }
  },
  {
@@ -57,6 +63,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "deadlock_demo-20261209-025813.js",
   "app": "deadlock_demo",
   "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796781772,
@@ -75,7 +83,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "A_client",
    "ms": 3167.2,
    "state": "reply",
-   "stillBlockedAtEnd": true
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
   }
  },
  {
@@ -83,6 +92,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "deadlock_demo-20261209-025959.js",
   "app": "deadlock_demo",
   "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796781888,
@@ -101,7 +112,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "A_client",
    "ms": 3199.1,
    "state": "reply",
-   "stillBlockedAtEnd": true
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
   }
  },
  {
@@ -109,6 +121,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "deadlock_demo-20261209-030609.js",
   "app": "deadlock_demo",
   "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796782287,
@@ -127,7 +141,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "A_client",
    "ms": 3210.0,
    "state": "reply",
-   "stillBlockedAtEnd": true
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
   }
  },
  {
@@ -135,6 +150,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "deadlock_demo_fixed-20261209-023555.js",
   "app": "deadlock_demo_fixed",
   "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": true,
   "traced": false,
   "capturedAt": 1796780324,
@@ -153,6 +170,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "deadlock_demo_fixed-20261209-024852.js",
   "app": "deadlock_demo_fixed",
   "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796781165,
@@ -169,7 +188,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "A_client",
    "ms": 0.1,
    "state": "reply",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -177,6 +197,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "deadlock_demo_fixed-20261209-025828.js",
   "app": "deadlock_demo_fixed",
   "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796781787,
@@ -193,7 +215,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "A_client",
    "ms": 0.1,
    "state": "reply",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -201,6 +224,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "deadlock_demo_fixed-20261209-030005.js",
   "app": "deadlock_demo_fixed",
   "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796781894,
@@ -217,7 +242,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "A_client",
    "ms": 34.4,
    "state": "reply",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -225,6 +251,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "deadlock_demo_fixed-20261209-030616.js",
   "app": "deadlock_demo_fixed",
   "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796782294,
@@ -241,7 +269,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "A_client",
    "ms": 71.3,
    "state": "reply",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -249,6 +278,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "inversion_demo-20261209-023600.js",
   "app": "inversion_demo",
   "demo": "inversion_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": false,
   "capturedAt": 1796780329,
@@ -267,7 +298,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "H_control",
    "ms": 3273,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -275,6 +307,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "inversion_demo-20261209-024831.js",
   "app": "inversion_demo 1500",
   "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796781141,
@@ -293,7 +327,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "H_control",
    "ms": 1752.7,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -301,6 +336,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "inversion_demo-20261209-025832.js",
   "app": "inversion_demo 1500",
   "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796781793,
@@ -321,7 +358,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "H_control",
    "ms": 1753.9,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -329,6 +367,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "inversion_demo-20261209-030012.js",
   "app": "inversion_demo 1500",
   "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796781900,
@@ -349,7 +389,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "H_control",
    "ms": 1753.1,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -357,6 +398,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "inversion_demo-20261209-030622.js",
   "app": "inversion_demo 1500",
   "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796782300,
@@ -377,7 +420,37 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "H_control",
    "ms": 1755.6,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
+  }
+ },
+ {
+  "when": "2026-12-09 03:12",
+  "file": "inversion_demo-20261209-031259.js",
+  "app": "inversion_demo (scan)",
+  "demo": "inversion_demo",
+  "args": "(scan)",
+  "scan": true,
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796782732,
+  "durationMs": 1994,
+  "method": "kernel trace (tracelogger, 67019 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 0,
+   "serious": 1,
+   "warning": 0
+  },
+  "titles": [
+   "Priority inversion: H_control (prio 30) waited ≥4196 ms on L_logger (prio 10)"
+  ],
+  "longestBlock": {
+   "thread": "H_control",
+   "ms": 1993.7,
+   "state": "mutex",
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": true
   }
  },
  {
@@ -385,6 +458,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "inversion_demo_fixed-20261209-023605.js",
   "app": "inversion_demo_fixed",
   "demo": "inversion_demo",
+  "args": "",
+  "scan": false,
   "fixed": true,
   "traced": false,
   "capturedAt": 1796780334,
@@ -401,7 +476,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "H_control",
    "ms": 267,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -409,6 +485,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "inversion_demo_fixed-20261209-024842.js",
   "app": "inversion_demo_fixed 1500",
   "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796781156,
@@ -425,7 +503,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "H_control",
    "ms": 253.0,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -433,6 +512,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "inversion_demo_fixed-20261209-025838.js",
   "app": "inversion_demo_fixed 1500",
   "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796781799,
@@ -451,7 +532,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "H_control",
    "ms": 252.0,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -459,6 +541,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "inversion_demo_fixed-20261209-030018.js",
   "app": "inversion_demo_fixed 1500",
   "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796781906,
@@ -477,7 +561,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "H_control",
    "ms": 252.8,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -485,6 +570,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "inversion_demo_fixed-20261209-030626.js",
   "app": "inversion_demo_fixed 1500",
   "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796782307,
@@ -503,7 +590,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "H_control",
    "ms": 252.8,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
   }
  },
  {
@@ -511,6 +599,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "mutex_deadlock_demo-20261209-023733.js",
   "app": "mutex_deadlock_demo",
   "demo": "mutex_deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": false,
   "capturedAt": 1796780431,
@@ -530,7 +620,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "T1_transfer",
    "ms": 1919,
    "state": "mutex",
-   "stillBlockedAtEnd": true
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
   }
  },
  {
@@ -538,6 +629,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "mutex_deadlock_demo-20261209-024856.js",
   "app": "mutex_deadlock_demo",
   "demo": "mutex_deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796781170,
@@ -557,7 +650,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "T2_report",
    "ms": 2397.2,
    "state": "mutex",
-   "stillBlockedAtEnd": true
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
   }
  },
  {
@@ -565,6 +659,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "mutex_deadlock_demo-20261209-030229.js",
   "app": "mutex_deadlock_demo",
   "demo": "mutex_deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796782051,
@@ -584,7 +680,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "T1_transfer",
    "ms": 3488.9,
    "state": "mutex",
-   "stillBlockedAtEnd": true
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": true
   }
  },
  {
@@ -592,6 +689,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "mutex_deadlock_demo-20261209-030633.js",
   "app": "mutex_deadlock_demo",
   "demo": "mutex_deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796782313,
@@ -611,7 +710,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "T1_transfer",
    "ms": 3401.2,
    "state": "mutex",
-   "stillBlockedAtEnd": true
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
   }
  },
  {
@@ -619,6 +719,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "mutex_deadlock_demo_fixed-20261209-023736.js",
   "app": "mutex_deadlock_demo_fixed",
   "demo": "mutex_deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": true,
   "traced": false,
   "capturedAt": 1796780434,
@@ -635,7 +737,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "T2_report",
    "ms": 100,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": true
   }
  },
  {
@@ -643,6 +746,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "mutex_deadlock_demo_fixed-20261209-024901.js",
   "app": "mutex_deadlock_demo_fixed",
   "demo": "mutex_deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796781175,
@@ -659,7 +764,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "T2_report",
    "ms": 85.5,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": true
   }
  },
  {
@@ -667,6 +773,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "mutex_deadlock_demo_fixed-20261209-030639.js",
   "app": "mutex_deadlock_demo_fixed",
   "demo": "mutex_deadlock_demo",
+  "args": "",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796782319,
@@ -683,7 +791,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "T2_report",
    "ms": 90.3,
    "state": "mutex",
-   "stillBlockedAtEnd": false
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": true
   }
  },
  {
@@ -691,6 +800,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "noreply_demo-20261209-030854.js",
   "app": "noreply_demo",
   "demo": "noreply_demo",
+  "args": "",
+  "scan": false,
   "fixed": false,
   "traced": true,
   "capturedAt": 1796782466,
@@ -709,7 +820,8 @@ window.QNX_DOCTOR_RUNS = [
    "thread": "client",
    "ms": 3475.8,
    "state": "reply",
-   "stillBlockedAtEnd": true
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": true
   }
  },
  {
@@ -717,6 +829,8 @@ window.QNX_DOCTOR_RUNS = [
   "file": "noreply_demo_fixed-20261209-030901.js",
   "app": "noreply_demo_fixed",
   "demo": "noreply_demo",
+  "args": "",
+  "scan": false,
   "fixed": true,
   "traced": true,
   "capturedAt": 1796782472,

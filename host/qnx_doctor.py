@@ -493,7 +493,7 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
                 no_reply[tid_key(th)] = (th, server[0], t_ms)
     for k, (th, srv, t_ms) in no_reply.items():
         seg = trace_block(k, "reply", t_ms) if trace else None
-        how_long = (f"for {seg[1] - seg[0]:.0f} ms (kernel trace, {'still blocked at the end of the capture' if seg[1] >= end_ms - 1e-6 else 'then released'})"
+        how_long = (f"for {'at least ' if seg[0] <= 1e-3 else ''}{seg[1] - seg[0]:.0f} ms (kernel trace, {'still blocked at the end of the capture' if seg[1] >= end_ms - 1e-3 else 'then released'})"
                     if seg else f"for {th['blocked_ns'] / 1e6:.0f} ms at the last sample ({t_ms:.0f} ms)")
         wait_for.setdefault((k, tid_key(srv)), {"from": k, "to": tid_key(srv), "kind": "REPLY", "cycle": False})
         findings.append({
@@ -541,19 +541,27 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
         span = (max(0.0, r["t1"] - r["waited"]), r["t1"] + (interval or 0))
         seg = trace_block(wk, "mutex", r["t1"]) if trace else None
         if seg:
-            span = (seg[0], seg[1])
+            # a wait already running when the capture began is clamped to 0 in the trace; the kernel's
+            # nsec_since_block (procfs) says when it really began
+            began_before = seg[0] <= 1e-3
+            start = min(seg[0], r["t1"] - r["waited"]) if began_before else seg[0]
+            span = (max(0.0, start), seg[1])
             o_run = sum(min(b, seg[1]) - max(a, seg[0]) for a, b, st, _ in trace_segs.get((o["pid"], o["tid"]), [])
                         if st == "run" and b > seg[0] and a < seg[1])
             hog_run = {names[k]: sum(min(b, seg[1]) - max(a, seg[0])
                                      for a, b, st, _ in trace_segs.get((h["pid"], h["tid"]), [])
                                      if st == "run" and b > seg[0] and a < seg[1])
                        for k, h in r["hogs"].items()}
-            still = seg[1] >= end_ms - 1e-6
+            still = seg[1] >= end_ms - 1e-3
             findings[-1]["title"] = (f"Priority inversion: {names[wk]} (prio {w['prio']}) waited "
-                                     f"{'≥' if still else ''}{seg[1] - seg[0]:.0f} ms on {names[ok]} (prio {o['prio']})")
+                                     f"{'≥' if still or began_before else ''}{seg[1] - start:.0f} ms on {names[ok]} (prio {o['prio']})")
             findings[-1]["detail"] += (
-                f" Kernel trace: {names[wk]} was blocked on the mutex from {seg[0]:.1f} to {seg[1]:.1f} ms "
-                f"({seg[1] - seg[0]:.1f} ms); in that time {names[ok]} ran for only {o_run:.1f} ms"
+                (f" Kernel trace: {names[wk]} was already blocked on the mutex when the capture began (procfs: since "
+                 f"about {start:.0f} ms) and stayed blocked until {seg[1]:.1f} ms" if began_before else
+                 f" Kernel trace: {names[wk]} was blocked on the mutex from {seg[0]:.1f} to {seg[1]:.1f} ms "
+                 f"({seg[1] - seg[0]:.1f} ms)")
+                + ("" if not still else " (still blocked when the capture ended)")
+                + f"; in the traced part {names[ok]} ran for only {o_run:.1f} ms"
                 + "".join(f", {n} ran for {v:.1f} ms" for n, v in hog_run.items()) + ".")
         annotations.append({"type": "span", "t0": round(span[0]), "t1": round(span[1]),
                             "label": "priority inversion", "severity": "serious"})
@@ -614,14 +622,14 @@ def headline(data):
             continue
         for seg in segs:
             if seg[2] in BLOCKED_STATES and (best is None or seg[1] - seg[0] > best[1]):
-                best = (k, seg[1] - seg[0], seg[2], seg[1] >= data["meta"]["durationMs"] - 1)
+                best = (k, seg[1] - seg[0], seg[2], seg[1] >= data["meta"]["durationMs"] - 1, seg[0] <= 0)
     sev = {"critical": 0, "serious": 0, "warning": 0}
     for f in data["findings"]:
         sev[f["severity"]] += 1
     out = {"findings": sev, "titles": [f["title"] for f in data["findings"]]}
     if best:
         out["longestBlock"] = {"thread": names.get(best[0], best[0]), "ms": round(best[1], 1),
-                               "state": best[2], "stillBlockedAtEnd": best[3]}
+                               "state": best[2], "stillBlockedAtEnd": best[3], "blockedAtStart": best[4]}
     return out
 
 
@@ -641,6 +649,7 @@ def write_index():
         entries.append({
             "when": "{}-{}-{} {}:{}".format(*stamp.groups()) if stamp else None,
             "file": os.path.basename(js), "app": m["app"], "demo": app.removesuffix("_fixed"),
+            "args": m["app"][len(app):].strip(), "scan": m["app"].endswith("(scan)"),
             "fixed": app.endswith("_fixed"), "traced": m.get("method", "").startswith("kernel trace"),
             "capturedAt": m.get("capturedAt"), "durationMs": m["durationMs"], "method": m.get("method", ""),
             "appResult": [l for l in m.get("appOutput", []) if l.startswith("RESULT")],
@@ -798,7 +807,7 @@ def cmd_scan(a):
     t = Target(a.host, a.port, a.user)
     t.check()
     raw, _ = capture(t, a, a.name)
-    finish(a, a.name, raw, a.name, t)
+    finish(a, a.name, raw, f"{a.name} (scan)", t)        # joined late: not a controlled run, see write_index
 
 
 def cmd_analyze(a):

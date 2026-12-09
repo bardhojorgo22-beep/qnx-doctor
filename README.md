@@ -37,10 +37,11 @@ Open `report/index.html` (no build step, no server). From top to bottom:
   (waiting for a CPU), largest first.
 - **Wait-for graph**: an arrow means "is blocked waiting on", labelled SEND, REPLY, MUTEX or JOIN.
   A deadlock is a closed red loop.
-- **Before and after the fix**: for each demo, the buggy run next to the fixed run, with real numbers.
+- **Before and after the fix**: for each demo, the buggy run next to the fixed run with the same arguments, with real
+  numbers. "≥" marks a wait that was already running when the capture began or still running when it ended.
 - A **Run** menu to open any saved run in `runs/`, a light/dark toggle, and a table view for every chart.
 
-![Before and after view: deadlock_demo A_client blocked at least 3,210 ms, then 71.3 ms; inversion_demo H_control 1,756 ms, then 253 ms; mutex_deadlock_demo at least 3,401 ms, then 90.3 ms](docs/img/report-before-after.png)
+![Before and after view: deadlock_demo A_client blocked at least 3,210 ms, then 71.3 ms; inversion_demo H_control 1,756 ms, then 253 ms; mutex_deadlock_demo at least 3,401 ms, then at least 90.3 ms; noreply_demo at least 3,476 ms, then 0 ms](docs/img/report-before-after.png)
 
 Measured results from the final from-scratch run (QNX 8.0 in QEMU, kernel trace; `runs/*-20261209-0306*`):
 
