@@ -14,7 +14,12 @@ TARGET_HOST=${TARGET_HOST:-localhost}
 TARGET_PORT=${TARGET_PORT:-2222}
 TARGET_USER=${TARGET_USER:-qnxuser}
 OPEN=1
-[ "$1" = "--no-open" ] && OPEN=0
+case "${1:-}" in
+    "") ;;
+    --no-open) OPEN=0 ;;
+    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "usage: $0 [--no-open]   (--help for details)" >&2; exit 2 ;;
+esac
 
 cd "$(dirname "$0")/.." || exit 1
 

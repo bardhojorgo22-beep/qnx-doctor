@@ -536,3 +536,17 @@ copied to docs/img/report-before-after.png.
 
 All 30 saved runs were re-analyzed from raw data: every finding title is unchanged (script compared old and new
 titles: 30× "same"). `python3 -m unittest discover -s tests` → `Ran 29 tests ... OK`.
+
+## 2026-12-09 - Review pass 4 (README second half, demo.sh)
+
+- README "Limitations" said a deadlock is always reported; since pass 1 it must last two consecutive samples
+  (100 ms by default) before the capture ends. Reworded. "Dates from the target's clock (UTC)" was stale since pass 2;
+  replaced, and the ~5 min guest clock offset noted. Added the "waits open at capture start are clamped, shown as ≥" limit
+  and the no-reply REPLY edge to "How it works". Layout table paths checked (`ls -d hello LICENSE scripts/boot-qnx.sh
+  samples/README.md`: all exist).
+- `scripts/demo.sh` ignored unknown arguments, so `demo.sh --help` would have started the whole demo. Now:
+  ```
+  $ scripts/demo.sh --help      -> prints the header comment, exit=0
+  $ scripts/demo.sh --bogus     -> usage: scripts/demo.sh [--no-open]   (--help for details)   exit=2
+  $ bash -n scripts/demo.sh     -> syntax-ok
+  ```

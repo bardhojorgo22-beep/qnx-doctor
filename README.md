@@ -144,7 +144,8 @@ word from the process memory (`/proc/<pid>/as`) and matches it to the owning thr
 `_NTO_TCTL_NAME`. Each sample is stamped with `ClockCycles()`, the same counter the kernel trace uses.
 
 **Wait-for graph and deadlocks** (`host/qnx_doctor.py`). Edges: SEND/REPLY → the server process's busy threads,
-MUTEX → the owner thread, JOIN → the joined thread. A deadlock is a strongly connected component of that graph
+MUTEX → the owner thread, JOIN → the joined thread, and REPLY → an idle server for a "no reply" wait (such an edge can
+never be part of a cycle, since the idle server waits on no one). A deadlock is a strongly connected component of that graph
 with no edge leaving it: every thread in it waits only on threads in it, so none can run again.
 A cycle has to be present in two consecutive samples before it is reported, because one sample is not an atomic
 snapshot (the scanner reads the threads one after another) and a real deadlock never clears.
@@ -192,7 +193,8 @@ before/after view; `python3 host/qnx_doctor.py index` rebuilds it.
 - **SEND/REPLY edges point at the server process's busy threads,** because the kernel does not say which server thread
   holds the message. With multi-threaded servers this can add edges.
 - **Deadlocks are detected from the procfs samples** (every 50 ms by default). A cycle that forms and clears between
-  two samples is not reported; a deadlock, which never clears, always is.
+  two samples is not reported. A deadlock never clears, so it is reported as long as it exists for two consecutive
+  samples (100 ms by default) before the capture ends.
 - **Inversion detection covers mutexes only.** Message passing has priority inheritance in QNX by default and is
   not checked; semaphores have no owner to check.
 - Waits on procnto (pid 1) and on other nodes (Qnet) are not drawn as edges.
@@ -208,7 +210,11 @@ before/after view; `python3 host/qnx_doctor.py index` rebuilds it.
 - `run` takes a program from `samples/` or a path to any QNX x86_64 binary; arguments after it go to the program.
   For a program that needs its own setup, start it on the target yourself and use `scan NAME`.
 - The tool exits with 0 whenever the analysis ran, also when it found bugs; read the findings, not the exit code.
-- The report's dates come from the target's clock (shown in UTC).
+- The Run menu and before/after view show the host's local time from the run's file name. The target's own clock
+  (`meta.capturedAt`) was about 5 minutes off in our QEMU guest.
+- **A wait already running when the capture begins** (typical for `scan`) is clamped to time 0 in the trace. For mutex
+  waits the kernel's block time from procfs gives the real start; numbers for waits open at either end of the capture
+  are shown as "≥".
 
 ## Project layout
 
