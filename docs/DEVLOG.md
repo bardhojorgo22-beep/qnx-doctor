@@ -788,3 +788,36 @@ fixed 252.3 ms clean); images regenerated (byte-identical to the committed ones)
 `.work/gate-runs/`, `qnx_doctor.py index` (44 runs), then `python3 -m unittest discover -s tests`: Ran 40 tests, OK.
 `host/qnx_doctor.py` lines cited by `docs/HOW_WE_USE_QNX.md` (235, 241-250, 702-703) rechecked: unchanged.
 This ends the five-item judge pass.
+
+## 2026-12-09 - Round 2, step 1: static hosting readiness
+
+- `.nojekyll` (GitHub Pages serves the files as they are, no Jekyll) and a root `index.html` that redirects to
+  `report/index.html` (meta refresh + `location.replace`, keeps the `#run=...` hash).
+- The report only uses relative URLs (`data.js`, `fixes.js`, `../runs/index.js`, `../runs/<file>`, `live.js`), so it
+  works under any subpath. Added an inline favicon (`data:,`) so a static server sees no `/favicon.ico` 404, and an
+  error collector in the page (`window.QNX_DOCTOR_ERRORS`, `<html data-errors>`) for script errors and failed loads.
+- Headless browser with real interaction: WSL2 runs in NAT mode, so WSL cannot reach the DevTools port of the Windows
+  Edge, but the Windows Node 22 (`node.exe`, built-in `fetch` + `WebSocket`) can. `scripts/site_check.mjs` drives the
+  page over DevTools: it selects a run in the Run menu (change event), drags the slider with
+  `Input.dispatchMouseEvent`, clicks Play, and collects `Runtime.exceptionThrown`, `console.error`, `Log` errors,
+  failed requests and HTTP >= 400. `scripts/site_check.py --serve` serves the repo with `python3 -m http.server` from
+  a temporary parent folder holding a `qnx-doctor` symlink, i.e. at `/qnx-doctor/report/`.
+```
+$ python3 scripts/site_check.py --serve                 exit=0
+serving /home/hp/qnx-doctor-repo at http://localhost:52159/qnx-doctor/
+  PASS page loads and renders the default run | http://localhost:52159/qnx-doctor/report/
+  PASS opens on the buggy deadlock_demo run with a red verdict | deadlock_demo-20261209-192849.js | ■ DEADLOCK: ...
+  PASS run menu lists the saved runs | 44 runs, 46 menu entries
+  PASS picking a run in the menu loads it from runs/ | inversion_demo-20261209-192901.js -> inversion_demo 1500 · ...
+  PASS dragging the slider moves replay time | t = 291.7960 ms -> t = 291.8750 ms
+  PASS graph changes with the slider (edges off at the start, red loop at the end) | start [00,00,00] end [11,11,11]
+  PASS Play animates the replay | t = 291.7960 ms -> t = 291.8109 ms (❚❚ Pause)
+  PASS no console errors, exceptions or failed requests | none (6 responses)
+```
+- `tests/test_hosting.py`: the same check from the repo root `/qnx-doctor/` (must redirect to the report), and a
+  negative test: a copy of `report/` without `runs/` must fail with `HTTP 404 .../runs/index.js` (it does).
+  First run failed: `picking a run ... -> deadlock_demo ...`. That was a race in the checker (its wait condition also
+  matched the old run's title), not a page bug; it now waits for the title to change. Then 3 runs in a row: `Ran 3
+  tests ... OK`.
+Gate: `scripts/demo.sh --no-open` exit 0 (deadlock critical; fixed clean; inversion 1752.5 ms serious; fixed
+253.9 ms clean); `python3 -m unittest discover -s tests`: Ran 43 tests, OK. Gate runs parked in `.work/gate-runs/`.

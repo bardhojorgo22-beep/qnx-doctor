@@ -4,6 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>QNX Doctor report</title>
+<link rel="icon" href="data:,">
+<script>
+  // count script errors and failed loads (data files, runs) for the hosting checks: <html data-errors="N">
+  window.QNX_DOCTOR_ERRORS = [];
+  addEventListener("error", function (e) {
+    var t = e.target, what = t && t !== window && (t.src || t.href) ? "failed to load " + (t.src || t.href) : String(e.message);
+    if (/live\.js/.test(what)) return;                // polled before a live session starts: expected
+    QNX_DOCTOR_ERRORS.push(what);
+    document.documentElement.setAttribute("data-errors", QNX_DOCTOR_ERRORS.length);
+  }, true);
+</script>
 <style>
   :root { color-scheme: light dark; }
   .viz-root {
