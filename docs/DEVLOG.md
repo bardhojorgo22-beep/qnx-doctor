@@ -586,3 +586,11 @@ these runs agree with it within a few ms.
   Tested on a copy in .work/: deleting noreply_demo_fixed's files → `runs/index.js: 33 runs`, 0 mentions left.
 - The tutorial's and README's `ssh-keygen ... -f ~/.ssh/id_ed25519` asks "Overwrite (y/n)?" when a key already
   exists. Now `[ -f ~/.ssh/id_ed25519 ] || ssh-keygen ...`; run here with a key present: nothing happens, exit 0.
+
+## 2026-12-09 - Review pass 8 (old runs, no-reply false positives)
+
+- Old sampled run (`#run=inversion_demo-20261209-023600.js`, 3-value segments, no trace) renders correctly in headless
+  Chrome: finding with "≥3224 ms", timeline, delay chart, no priority tooltips. The schema additions are backward compatible.
+- No-reply rule: a resource manager that holds a rcvid on purpose (blocking `read()` until data arrives) looks
+  the same as a lost reply. The finding is a warning and now says so; README limitation added. The code comment
+  was stale ("No edge exists"); fixed. noreply_demo run re-analyzed; tests `OK`.

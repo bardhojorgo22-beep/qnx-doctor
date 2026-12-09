@@ -479,7 +479,7 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
                 "fix": "Fixing the deadlock above clears this one too."})
 
     # a client REPLY-blocked on a server whose threads are all back in RECEIVE: the server took the message and
-    # never replied (lost rcvid, missing MsgReply on an error path). No edge exists for this, so check it here.
+    # never replied (lost rcvid, missing MsgReply on an error path). Drawn as a non-cycle REPLY edge. Deliberately deferred replies (resource managers) look the same: hence a warning.
     no_reply = {}
     for t_ms, s in samples:
         by_pid = {}
@@ -502,7 +502,8 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
                      "which is idle in MsgReceive",
             "detail": f"{names[k]} was REPLY-blocked on pid {srv['pid']} {how_long}, but every "
                       f"thread of pid {srv['pid']} is waiting in MsgReceive. The server received the message and has not "
-                      "replied, and nothing in it is working on it.",
+                      "replied, and nothing in it is working on it. This is a bug unless the server holds the request "
+                      "on purpose to reply later (for example a resource manager blocking a read until data arrives).",
             "fix": "Check the server's error paths: every MsgReceive that returns a rcvid needs a MsgReply or "
                    "MsgError, also when the request fails."})
 

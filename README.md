@@ -197,6 +197,9 @@ before/after view; `python3 host/qnx_doctor.py index` rebuilds it.
   samples (100 ms by default) before the capture ends.
 - **Inversion detection covers mutexes only.** Message passing has priority inheritance in QNX by default and is
   not checked; semaphores have no owner to check.
+- **"No reply" can be a false alarm:** a server that keeps a request on purpose and replies later (a resource manager
+  blocking a `read()` until data arrives) looks the same from outside. That is why it is a warning, and the finding
+  says so.
 - Waits on procnto (pid 1) and on other nodes (Qnet) are not drawn as edges.
 - **`run` and `scan` only capture processes named like the app** (the scanner's `-n` filter). A wait on some other
   server process (for example a resource manager the app calls) has no edge, so a deadlock that runs through a
