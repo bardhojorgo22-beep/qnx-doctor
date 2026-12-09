@@ -101,6 +101,31 @@ window.QNX_DOCTOR_RUNS = [
   }
  },
  {
+  "file": "deadlock_demo-20261209-030609.js",
+  "app": "deadlock_demo",
+  "demo": "deadlock_demo",
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796782287,
+  "durationMs": 3501,
+  "method": "kernel trace (tracelogger, 161601 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 1,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [
+   "Deadlock: A_client → B_server → C_server → A_client"
+  ],
+  "longestBlock": {
+   "thread": "A_client",
+   "ms": 3210.0,
+   "state": "reply",
+   "stillBlockedAtEnd": true
+  }
+ },
+ {
   "file": "deadlock_demo_fixed-20261209-023555.js",
   "app": "deadlock_demo_fixed",
   "demo": "deadlock_demo",
@@ -182,6 +207,29 @@ window.QNX_DOCTOR_RUNS = [
   "longestBlock": {
    "thread": "A_client",
    "ms": 34.4,
+   "state": "reply",
+   "stillBlockedAtEnd": false
+  }
+ },
+ {
+  "file": "deadlock_demo_fixed-20261209-030616.js",
+  "app": "deadlock_demo_fixed",
+  "demo": "deadlock_demo",
+  "fixed": true,
+  "traced": true,
+  "capturedAt": 1796782294,
+  "durationMs": 3488,
+  "method": "kernel trace (tracelogger, 165349 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [],
+  "longestBlock": {
+   "thread": "A_client",
+   "ms": 71.3,
    "state": "reply",
    "stillBlockedAtEnd": false
   }
@@ -291,6 +339,33 @@ window.QNX_DOCTOR_RUNS = [
   }
  },
  {
+  "file": "inversion_demo-20261209-030622.js",
+  "app": "inversion_demo 1500",
+  "demo": "inversion_demo",
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796782300,
+  "durationMs": 3484,
+  "method": "kernel trace (tracelogger, 124487 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [
+   "RESULT inversion_demo: high-priority thread waited 1755.7 ms for the mutex"
+  ],
+  "findings": {
+   "critical": 0,
+   "serious": 1,
+   "warning": 0
+  },
+  "titles": [
+   "Priority inversion: H_control (prio 30) waited 1756 ms on L_logger (prio 10)"
+  ],
+  "longestBlock": {
+   "thread": "H_control",
+   "ms": 1755.6,
+   "state": "mutex",
+   "stillBlockedAtEnd": false
+  }
+ },
+ {
   "file": "inversion_demo_fixed-20261209-023605.js",
   "app": "inversion_demo_fixed",
   "demo": "inversion_demo",
@@ -387,6 +462,31 @@ window.QNX_DOCTOR_RUNS = [
   }
  },
  {
+  "file": "inversion_demo_fixed-20261209-030626.js",
+  "app": "inversion_demo_fixed 1500",
+  "demo": "inversion_demo",
+  "fixed": true,
+  "traced": true,
+  "capturedAt": 1796782307,
+  "durationMs": 3491,
+  "method": "kernel trace (tracelogger, 122427 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [
+   "RESULT inversion_demo_fixed: high-priority thread waited 252.9 ms for the mutex"
+  ],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [],
+  "longestBlock": {
+   "thread": "H_control",
+   "ms": 252.8,
+   "state": "mutex",
+   "stillBlockedAtEnd": false
+  }
+ },
+ {
   "file": "mutex_deadlock_demo-20261209-023733.js",
   "app": "mutex_deadlock_demo",
   "demo": "mutex_deadlock_demo",
@@ -465,6 +565,32 @@ window.QNX_DOCTOR_RUNS = [
   }
  },
  {
+  "file": "mutex_deadlock_demo-20261209-030633.js",
+  "app": "mutex_deadlock_demo",
+  "demo": "mutex_deadlock_demo",
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796782313,
+  "durationMs": 3492,
+  "method": "kernel trace (tracelogger, 138996 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 1,
+   "serious": 0,
+   "warning": 1
+  },
+  "titles": [
+   "Deadlock: T1_transfer → T2_report → T1_transfer",
+   "mutex_deadlock_demo.1 is blocked behind the deadlock"
+  ],
+  "longestBlock": {
+   "thread": "T1_transfer",
+   "ms": 3401.2,
+   "state": "mutex",
+   "stillBlockedAtEnd": true
+  }
+ },
+ {
   "file": "mutex_deadlock_demo_fixed-20261209-023736.js",
   "app": "mutex_deadlock_demo_fixed",
   "demo": "mutex_deadlock_demo",
@@ -506,6 +632,29 @@ window.QNX_DOCTOR_RUNS = [
   "longestBlock": {
    "thread": "T2_report",
    "ms": 85.5,
+   "state": "mutex",
+   "stillBlockedAtEnd": false
+  }
+ },
+ {
+  "file": "mutex_deadlock_demo_fixed-20261209-030639.js",
+  "app": "mutex_deadlock_demo_fixed",
+  "demo": "mutex_deadlock_demo",
+  "fixed": true,
+  "traced": true,
+  "capturedAt": 1796782319,
+  "durationMs": 3494,
+  "method": "kernel trace (tracelogger, 135800 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [],
+  "longestBlock": {
+   "thread": "T2_report",
+   "ms": 90.3,
    "state": "mutex",
    "stillBlockedAtEnd": false
   }

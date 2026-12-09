@@ -6,7 +6,7 @@ wait-for graph, a thread-state timeline, a per-thread delay chart and plain-lang
 
 Built for the QNX Global Hackathon, category **Developer Tooling and Host Tools**. License: MIT.
 
-![Report for deadlock_demo: a critical deadlock finding, and a timeline where three threads block at 285 ms and never run again](docs/img/report-deadlock.png)
+![Report for deadlock_demo: a critical deadlock finding, and a timeline where three threads block at about 292 ms and never run again](docs/img/report-deadlock.png)
 
 ## The problem
 
@@ -26,7 +26,7 @@ QNX Doctor answers "who is waiting on whom, since when, and why" from real kerne
 Open `report/index.html` (no build step, no server). From top to bottom:
 
 - **Findings**: for example *CRITICAL: Deadlock: A_client → B_server → C_server → A_client*, with the measured
-  block times ("Kernel trace: C_server was the last to block, at 285.4 ms; from then on none of these threads ran
+  block times ("Kernel trace: C_server was the last to block, at 291.5 ms; from then on none of these threads ran
   again") and a fix ("C_server's MsgSend to A_client is never received, because A_client is itself blocked ... make
   that hop non-blocking (MsgSendPulse instead of MsgSend)"). A clean run shows "✓ CLEAN".
 - **Thread states over time**: one row per thread, colored by state (running, ready, blocked on SEND, blocked on
@@ -40,15 +40,15 @@ Open `report/index.html` (no build step, no server). From top to bottom:
 - **Before and after the fix**: for each demo, the buggy run next to the fixed run, with real numbers.
 - A **Run** menu to open any saved run in `runs/`, a light/dark toggle, and a table view for every chart.
 
-![Before and after view: deadlock_demo A_client blocked at least 3,199 ms then 34.4 ms; inversion_demo H_control 1,753 ms then 253 ms](docs/img/report-before-after.png)
+![Before and after view: deadlock_demo A_client blocked at least 3,210 ms, then 71.3 ms; inversion_demo H_control 1,756 ms, then 253 ms; mutex_deadlock_demo at least 3,401 ms, then 90.3 ms](docs/img/report-before-after.png)
 
-Measured results with the included demos (QNX 8.0 in QEMU, kernel trace):
+Measured results from the final from-scratch run (QNX 8.0 in QEMU, kernel trace; `runs/*-20261209-0306*`):
 
 | Demo | Bug | Buggy run | Fixed run |
 |---|---|---|---|
-| `deadlock_demo` | 3 processes in a SEND/REPLY cycle | critical deadlock; A_client blocked ≥ 3,199 ms, never recovers | no findings |
-| `inversion_demo 1500` | mutex without priority inheritance | serious inversion; H_control blocked 1,753 ms (the app itself measured 1,753.2 ms) | no findings; 253 ms (app: 252.9 ms) |
-| `mutex_deadlock_demo` | two mutexes locked in opposite order | critical deadlock T1_transfer ⇄ T2_report | no findings |
+| `deadlock_demo` | 3 processes in a SEND/REPLY cycle | critical deadlock; A_client blocked ≥ 3,210 ms, never recovers | no findings |
+| `inversion_demo 1500` | mutex without priority inheritance | serious inversion; H_control blocked 1,756 ms (the app itself measured 1,755.7 ms) | no findings; 253 ms (app: 252.9 ms) |
+| `mutex_deadlock_demo` | two mutexes locked in opposite order | critical deadlock T1_transfer ⇄ T2_report; blocked ≥ 3,401 ms | no findings |
 
 ## Tested environment
 
@@ -115,7 +115,7 @@ python3 host/qnx_doctor.py --help
 python3 host/qnx_doctor.py run --trace inversion_demo 1500      # arguments after the app go to the app
 python3 host/qnx_doctor.py scan --trace my_app                  # an app already running on the target
 python3 host/qnx_doctor.py run --trace path/to/my_app --my-flag  # your own QNX binary
-python3 host/qnx_doctor.py analyze runs/deadlock_demo-20261209-025959.jsonl --app deadlock_demo --kev runs/deadlock_demo-20261209-025959.kev.gz
+python3 host/qnx_doctor.py analyze runs/deadlock_demo-20261209-030609.jsonl --app deadlock_demo --kev runs/deadlock_demo-20261209-030609.kev.gz
 python3 -m unittest discover -s tests -v                        # tests on saved runs, no target needed
 ```
 

@@ -387,3 +387,49 @@ OK
 ```
 Mutation check: making `deadlocks()` ignore 1- and 2-cycles gives `FAILED (failures=2, errors=1)`, so the tests do catch it.
 Test-only runs (crash_demo, hello, one deadlock_demo) were deleted from runs/.
+
+## 2026-12-09 - Final verification from scratch
+
+Clean state: deleted every file QNX Doctor had put in the target's home (listed with `ls -la ~` first; only files
+dated today, root-owned ones with sudo, plus `cores/crash_demo.core`). The image's own files were left alone. Deleted the
+host-side binaries. Then one fresh login shell with an empty environment
+(`env -i HOME=$HOME TERM=xterm USER=$USER bash -lc '...'`, full log in `.work/final.log`):
+```
+$ git log --oneline -1
+46c2f42 Host tool: friendly errors, crash detection, run any binary; add tests
+$ ssh -p 2222 qnxuser@localhost "ls -A"
+.cache .config .curlrc .local .profile .ssh bin cores lib projects repos solutions tmp
+$ python3 -m unittest discover -s tests
+Ran 23 tests in 0.490s
+OK
+$ scripts/demo.sh --no-open
+QNX qnxqemu 8.0.0 2026/06/05-16:26:03EDT x86pc x86_64
+qcc scanner/qnx_doctor_scan.c ... qcc samples/mutex_deadlock_demo_fixed.c      (7 files)
+=== Running deadlock_demo (buggy) with a kernel trace
+kernel trace: 161601 thread events, saved runs/deadlock_demo-20261209-030609.kev.gz
+  [critical] Deadlock: A_client → B_server → C_server → A_client
+=== Running deadlock_demo_fixed (fixed) with a kernel trace
+  no deadlock or priority inversion found
+=== Running inversion_demo 1500 (buggy) with a kernel trace
+RESULT inversion_demo: high-priority thread waited 1755.7 ms for the mutex
+  [serious] Priority inversion: H_control (prio 30) waited 1756 ms on L_logger (prio 10)
+=== Running inversion_demo_fixed 1500 (fixed) with a kernel trace
+RESULT inversion_demo_fixed: high-priority thread waited 252.9 ms for the mutex
+  no deadlock or priority inversion found
+$ python3 host/qnx_doctor.py run --trace mutex_deadlock_demo
+  [critical] Deadlock: T1_transfer → T2_report → T1_transfer
+  [warning] mutex_deadlock_demo.1 is blocked behind the deadlock
+$ python3 host/qnx_doctor.py run --trace mutex_deadlock_demo_fixed
+  no deadlock or priority inversion found
+$ ssh -p 2222 qnxuser@localhost "pidin -F %N | grep -c demo"
+0                                                       <- nothing left running on the target
+```
+Report (headless Chrome, `#view=ba`): `A_client ≥ 3,210 ms (never recovered) → 71.3 ms`,
+`H_control 1,756 ms → 253 ms (6.9× shorter)`, `T1_transfer ≥ 3,401 ms → 90.3 ms`. The deadlock trace says C_server
+blocked last at 291.5 ms. README screenshots and results table updated to these runs.
+
+Two things seen in the logs that are expected, not bugs: the buggy demo's output ends in `C MsgSend` (C's MsgSend
+fails when `slay` kills the processes, and it is killed while printing the error); the mutex demos print `Terminated` (the sh
+wrapper reporting the `slay`). The "note: inversion_demo exited about 1750 ms into the capture" line is the normal exit.
+Open question for review: the fixed runs' "longest block" (71.3 ms for A_client on REPLY) includes REPLY waits on any
+server, e.g. the filesystem when printf writes the log file, not only waits on B.
