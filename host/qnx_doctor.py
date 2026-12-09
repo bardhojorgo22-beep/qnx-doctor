@@ -1,0 +1,476 @@
+#!/usr/bin/env python3
+"""QNX Doctor host tool.
+
+Runs the target-side scanner over ssh, builds a wait-for graph from the real
+thread states, finds deadlocks and priority inversions, and writes the report
+data file (report/data.js) used by report/index.html.
+
+Python 3 standard library only. Commands:
+
+  build                     cross-compile scanner and samples with qcc (needs qnxsdp-env.sh sourced)
+  run APP [ARGS...]         copy APP (from samples/) + scanner to the target, start APP, sample it,
+                            stop it, analyze, write the report
+  scan NAME                 sample an app that is already running on the target (by process name)
+  analyze RAW.jsonl         analyze a saved scanner capture offline
+
+Common options: --host localhost --port 2222 --user qnxuser --interval 50 --samples 60
+                --out report/data.js
+"""
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SCANNER = os.path.join(ROOT, "scanner", "qnx_doctor_scan")
+RUNS = os.path.join(ROOT, "runs")
+
+# QNX state name (sys/states.h) -> report state (run | ready | reply | mutex | idle)
+STATE_MAP = {"RUNNING": "run", "READY": "ready", "SEND": "reply", "REPLY": "reply", "MUTEX": "mutex"}
+BLOCKING = {"SEND", "REPLY", "MUTEX", "JOIN"}
+
+
+# ---------------------------------------------------------------- target access
+
+class Target:
+    def __init__(self, host, port, user):
+        self.dest = f"{user}@{host}"
+        self.ssh = ["ssh", "-p", str(port), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
+        self.scp = ["scp", "-q", "-P", str(port), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
+
+    def run(self, cmd, check=True):
+        r = subprocess.run(self.ssh + [self.dest, cmd], capture_output=True, text=True)
+        if check and r.returncode != 0:
+            sys.exit(f"target command failed ({r.returncode}): {cmd}\n{r.stderr.strip()}")
+        return r.stdout
+
+    def copy(self, *paths):
+        """Upload under a temporary name, then rename: a rename works even while an old copy
+        of the binary is still running or mapped on the target."""
+        for p in paths:
+            base = os.path.basename(p)
+            subprocess.run(self.scp + [p, f"{self.dest}:~/.{base}.new"], check=True)
+            self.run(f"mv -f .{shlex.quote(base)}.new {shlex.quote(base)}")
+
+
+def sudo_prefix(t):
+    """Root is needed to read other processes' memory (mutex owners). Fall back to no sudo."""
+    if t.run("sudo -n true 2>/dev/null && echo yes", check=False).strip() == "yes":
+        return "sudo -n "
+    print("warning: passwordless sudo not available; mutex owners may be missing", file=sys.stderr)
+    return ""
+
+
+# ---------------------------------------------------------------- parsing
+
+def parse(lines):
+    """Scanner JSON lines -> (meta, [(t_ms, {(pid, tid): thread})])."""
+    meta, samples, cur = {}, [], None
+    for line in lines:
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        rec = json.loads(line)
+        typ = rec.get("type")
+        if typ == "meta":
+            meta = rec
+        elif typ == "sample":
+            cur = {}
+            samples.append((rec["t_ms"], cur))
+        elif typ == "thread":
+            if cur is None:                       # single-shot capture without sample lines
+                cur = {}
+                samples.append((0.0, cur))
+            cur[(rec["pid"], rec["tid"])] = rec
+    return meta, samples
+
+
+def tid_key(t):
+    return f"p{t['pid']}t{t['tid']}"
+
+
+# ---------------------------------------------------------------- wait-for graph
+
+def edges_for(sample):
+    """Wait-for edges of one sample: list of (from_key, to_key, kind)."""
+    by_pid = {}
+    for (pid, _), t in sample.items():
+        by_pid.setdefault(pid, []).append(t)
+    out = []
+    for t in sample.values():
+        st, w = t["state_name"], t.get("wait", {})
+        if st in ("SEND", "REPLY"):
+            if w.get("nd", 0) != 0 or w.get("pid") in (None, 1):   # remote node, or procnto itself
+                continue
+            server = by_pid.get(w["pid"])
+            if not server:
+                continue                                         # server not in this capture
+            receivers = [s for s in server if s["state_name"] == "RECEIVE"]
+            if st == "SEND" and any(s["wait"].get("chid") == w.get("chid") for s in receivers):
+                continue                                         # someone is ready to receive it
+            for s in server:
+                if s["state_name"] != "RECEIVE":
+                    out.append((tid_key(t), tid_key(s), st))
+        elif st == "MUTEX" and "owner_tid" in w:
+            o = sample.get((w["owner_pid"], w["owner_tid"]))
+            if o:
+                out.append((tid_key(t), tid_key(o), "MUTEX"))
+        elif st == "JOIN":
+            o = sample.get((t["pid"], w.get("tid")))
+            if o:
+                out.append((tid_key(t), tid_key(o), "JOIN"))
+    return out
+
+
+def deadlocks(nodes, edges):
+    """Strongly connected components with no edge leaving them (a "knot"): every thread
+    in it waits only on threads in it, so none can ever run again."""
+    adj = {n: [] for n in nodes}
+    for a, b, _ in edges:
+        adj.setdefault(a, []).append(b)
+        adj.setdefault(b, [])
+    index, low, stack, on, comps, counter = {}, {}, [], set(), [], [0]
+
+    def strong(v):                                   # Tarjan, iterative
+        work = [(v, iter(adj[v]))]
+        index[v] = low[v] = counter[0]; counter[0] += 1
+        stack.append(v); on.add(v)
+        while work:
+            node, it = work[-1]
+            nxt = next(it, None)
+            if nxt is None:
+                work.pop()
+                if work:
+                    low[work[-1][0]] = min(low[work[-1][0]], low[node])
+                if low[node] == index[node]:
+                    comp = []
+                    while True:
+                        x = stack.pop(); on.discard(x); comp.append(x)
+                        if x == node:
+                            break
+                    comps.append(comp)
+            elif nxt not in index:
+                index[nxt] = low[nxt] = counter[0]; counter[0] += 1
+                stack.append(nxt); on.add(nxt)
+                work.append((nxt, iter(adj[nxt])))
+            elif nxt in on:
+                low[node] = min(low[node], index[nxt])
+
+    for n in list(adj):
+        if n not in index:
+            strong(n)
+    knots = []
+    for comp in comps:
+        cs = set(comp)
+        cyclic = len(comp) > 1 or comp[0] in adj[comp[0]]
+        if cyclic and all(b in cs for a in comp for b in adj[a]):
+            knots.append(cs)
+    return knots
+
+
+def cycle_order(knot, edges):
+    """One walk around the knot, for the finding title."""
+    nxt = {}
+    for a, b, k in edges:
+        if a in knot and b in knot and a not in nxt:
+            nxt[a] = (b, k)
+    start = min(knot)
+    order, seen, cur = [start], {start}, start
+    while True:
+        b, _ = nxt[cur]
+        if b in seen:
+            # rotate so the walk starts where it closes
+            i = order.index(b)
+            return order[i:]
+        order.append(b); seen.add(b); cur = b
+
+
+# ---------------------------------------------------------------- analysis
+
+def analyze(meta, samples, app=None, interval=None, run_label=None):
+    if not samples:
+        sys.exit("no samples in capture")
+    if app:                                           # exact process-name match
+        samples = [(t, {k: v for k, v in s.items() if v["proc"] == app}) for t, s in samples]
+    interval = interval or meta.get("interval_ms") or 0
+    last_t = samples[-1][0]
+    duration = round(last_t + (interval or 0))
+
+    # names: thread name, or proc.tid; made unique with the pid when needed
+    info, seen_name = {}, {}
+    for _, s in samples:
+        for t in s.values():
+            info[tid_key(t)] = t
+            if t["name"]:
+                seen_name[tid_key(t)] = t["name"]    # a dead thread loses its name; keep the last one
+    info = {k: dict(t, name=seen_name.get(k, t["name"])) for k, t in info.items()}
+    base = {k: (t["name"] or f"{t['proc']}.{t['tid']}") for k, t in info.items()}
+    counts = {}
+    for n in base.values():
+        counts[n] = counts.get(n, 0) + 1
+    names = {k: (n if counts[n] == 1 else f"{n}@{info[k]['pid']}") for k, n in base.items()}
+
+    # timeline, refined with the kernel's nsec_since_block for blocked states
+    timeline = {}
+    for i, (t_ms, s) in enumerate(samples):
+        t_end = samples[i + 1][0] if i + 1 < len(samples) else t_ms + (interval or 1)
+        for t in s.values():
+            k, st = tid_key(t), STATE_MAP.get(t["state_name"], "idle")
+            start = t_ms
+            segs = timeline.setdefault(k, [])
+            if st in ("reply", "mutex") and t.get("blocked_ns"):
+                # the kernel says when this block began; use it (but never before the previous sample)
+                since = t_ms - t["blocked_ns"] / 1e6
+                prev_t = samples[i - 1][0] if i > 0 else 0.0
+                start = max(prev_t, since, 0.0)
+            if segs and segs[-1][2] == st and start <= segs[-1][1] + 1e-6:
+                segs[-1][1] = t_end                    # same state continues
+                continue
+            if segs and segs[-1][1] > start:
+                segs[-1][1] = start                    # previous state ended when this one began
+            segs.append([start, t_end, st])
+    for segs in timeline.values():
+        for seg in segs:
+            seg[0], seg[1] = round(seg[0]), round(seg[1])
+        segs[:] = [s for s in segs if s[1] > s[0]]
+
+    findings, annotations, wait_for = [], [], {}
+    first_dead = None
+    last_sample = samples[-1][1]
+
+    # deadlocks: look at every sample, report the first one where a knot appears
+    for t_ms, s in samples:
+        e = edges_for(s)
+        knots = deadlocks({tid_key(t) for t in s.values()}, e)
+        if knots and first_dead is None:
+            first_dead = (t_ms, s, e, knots)
+    final_edges = edges_for(last_sample)
+    final_knots = deadlocks({tid_key(t) for t in last_sample.values()}, final_edges)
+    graph_t, graph_sample, graph_edges, graph_knots = (last_t, last_sample, final_edges, final_knots)
+    if first_dead and not final_knots:                # app went away; still show the deadlock
+        graph_t, graph_sample, graph_edges, graph_knots = first_dead
+    elif not final_edges:                              # show the last moment anything was blocked
+        for _, s in reversed(samples):
+            e = edges_for(s)
+            if e:
+                graph_sample, graph_edges = s, e
+                break
+    in_knot = set().union(*graph_knots) if graph_knots else set()
+    for a, b, k in graph_edges:
+        wait_for[(a, b)] = {"from": a, "to": b, "kind": k, "cycle": a in in_knot and b in in_knot}
+
+    by_key = {tid_key(t): t for t in graph_sample.values()}
+    for knot in graph_knots:
+        order = cycle_order(knot, graph_edges)
+        kinds = sorted({k for a, b, k in graph_edges if a in knot and b in knot})
+        members = [by_key[k] for k in order]
+        # kernel-measured (ms resolution, sys/debug.h): the cycle closed when its last member blocked
+        newest = min(m.get("blocked_ns", 0) for m in members)
+        formed = max(0.0, graph_t - newest / 1e6)
+        title = "Deadlock: " + " → ".join(names[k] for k in order + [order[0]])
+        detail = (f"{len(order)} threads wait on each other ({', '.join(kinds)}) and none can run again. "
+                  + "; ".join(f"{names[tid_key(m)]} is {m['state_name']}-blocked"
+                              f" for {m.get('blocked_ns', 0) / 1e6:.0f} ms" for m in members)
+                  + f" (sample at {graph_t:.0f} ms), so the cycle closed at about {formed:.0f} ms.")
+        sends = [(x, y) for x, y, k in graph_edges if k == "SEND" and x in knot and y in knot]
+        if set(kinds) <= {"SEND", "REPLY"}:
+            hop = (f"{names[sends[0][0]]}'s MsgSend to {names[sends[0][1]]} is never received, because "
+                   f"{names[sends[0][1]]} is itself blocked. " if len(sends) == 1 else "")
+            fix = (hop + "Break the message cycle: make that hop non-blocking (MsgSendPulse instead "
+                   "of MsgSend), or enforce a send hierarchy so blocking messages only flow one way.")
+        elif kinds == ["MUTEX"]:
+            fix = ("Lock the mutexes in one global order in every thread (or use "
+                   "pthread_mutex_trylock and back off).")
+        else:
+            fix = "Break the cycle: one of these waits must become non-blocking or be reordered."
+        findings.append({"severity": "critical", "title": title, "detail": detail, "fix": fix})
+        annotations.append({"type": "point", "t": round(formed), "label": "deadlock forms",
+                            "severity": "critical"})
+
+    # threads waiting on a deadlocked thread from outside the knot
+    for a, b, k in graph_edges:
+        if b in in_knot and a not in in_knot:
+            t = by_key[a]
+            findings.append({
+                "severity": "warning",
+                "title": f"{names[a]} is blocked behind the deadlock",
+                "detail": f"{names[a]} is {t['state_name']}-blocked on {names[b]}, which is part of the deadlock, "
+                          f"for {t.get('blocked_ns', 0) / 1e6:.0f} ms so far.",
+                "fix": "Fixing the deadlock above clears this one too."})
+
+    # priority inversion: a mutex waiter outranks the owner and the owner was not boosted
+    inv = {}
+    for t_ms, s in samples:
+        running = [x for x in s.values() if x["state_name"] == "RUNNING"]
+        for w in s.values():
+            ww = w.get("wait", {})
+            if w["state_name"] != "MUTEX" or "owner_tid" not in ww:
+                continue
+            o = s.get((ww["owner_pid"], ww["owner_tid"]))
+            if not o or o["prio"] >= w["prio"] or o["state_name"] == "RUNNING":
+                continue
+            hogs = [x for x in running if o["prio"] < x["prio"] < w["prio"]]
+            k = (tid_key(w), tid_key(o))
+            rec = inv.setdefault(k, {"w": w, "o": o, "t0": t_ms, "t1": t_ms, "hogs": {}, "waited": 0})
+            rec["t1"] = t_ms
+            rec["waited"] = max(rec["waited"], w.get("blocked_ns", 0) / 1e6)
+            for h in hogs:
+                rec["hogs"][tid_key(h)] = h
+    for (wk, ok), r in inv.items():
+        w, o = r["w"], r["o"]
+        hog_txt = ", ".join(f"{names[k]} (prio {h['prio']})" for k, h in r["hogs"].items())
+        findings.append({
+            "severity": "serious",
+            "title": f"Priority inversion: {names[wk]} (prio {w['prio']}) waited ≥{r['waited']:.0f} ms "
+                     f"on {names[ok]} (prio {o['prio']})",
+            "detail": (f"{names[wk]} is blocked on a mutex held by {names[ok]}, whose priority stayed at "
+                       f"{o['prio']} (not boosted), so it is {o['state_name']} instead of running. "
+                       + (f"Meanwhile {hog_txt} kept the CPU. " if hog_txt else "")
+                       + f"Seen in samples from {r['t0']:.0f} to {r['t1']:.0f} ms; the kernel reported "
+                         f"{names[wk]} blocked for {r['waited']:.0f} ms."),
+            "fix": ("Create the mutex with pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT) "
+                    "(the QNX default) so the holder runs at the waiter's priority.")})
+        tail = r["t1"] + (interval or 0)
+        annotations.append({"type": "span", "t0": round(max(0.0, r["t1"] - r["waited"])),
+                            "t1": round(tail), "label": "priority inversion", "severity": "serious"})
+
+    sev = {"critical": 0, "serious": 1, "warning": 2}
+    findings.sort(key=lambda f: sev[f["severity"]])
+
+    threads = [{"id": k, "name": names[k], "prio": info[k]["real_prio"]} for k in sorted(info)]
+    target = f"{meta.get('host', '?')} - {meta.get('sysname', 'QNX')} {meta.get('release', '?')} - {meta.get('machine', '?')}"
+    return {
+        "meta": {
+            "sample": False,
+            "app": run_label or app or "whole system",
+            "target": target,
+            "durationMs": duration,
+            "method": f"procfs sampling every {interval} ms ({len(samples)} samples), qnx_doctor_scan on target",
+            "capturedAt": meta.get("time"),
+        },
+        "threads": threads,
+        "timeline": timeline,
+        "waitFor": list(wait_for.values()),
+        "annotations": annotations,
+        "findings": findings,
+    }
+
+
+def write_js(data, out):
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, "w") as f:
+        f.write("// Generated by host/qnx_doctor.py from a real scan of a QNX target. Do not edit.\n")
+        f.write("window.QNX_DOCTOR_DATA = ")
+        json.dump(data, f, indent=1, ensure_ascii=False)
+        f.write(";\n")
+
+
+def save_run(name, raw, data):
+    os.makedirs(RUNS, exist_ok=True)
+    with open(os.path.join(RUNS, f"{name}.jsonl"), "w") as f:
+        f.write(raw)
+    write_js(data, os.path.join(RUNS, f"{name}.js"))
+
+
+def summarize(data):
+    print(f"threads: {len(data['threads'])}, wait-for edges: {len(data['waitFor'])}, "
+          f"findings: {len(data['findings'])}")
+    for f in data["findings"]:
+        print(f"  [{f['severity']}] {f['title']}")
+    if not data["findings"]:
+        print("  no deadlock or priority inversion found")
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_build(a):
+    srcs = [os.path.join(ROOT, "scanner", "qnx_doctor_scan.c")]
+    sd = os.path.join(ROOT, "samples")
+    srcs += sorted(os.path.join(sd, f) for f in os.listdir(sd) if f.endswith(".c"))
+    for src in srcs:
+        out = src[:-2]
+        print("qcc", os.path.relpath(src, ROOT))
+        subprocess.run(["qcc", "-Vgcc_ntox86_64", "-Wall", "-O2", src, "-o", out], check=True)
+
+
+def capture(t, a, name, launch=None):
+    sp = sudo_prefix(t)
+    t.copy(SCANNER)
+    scan = f"{sp}./qnx_doctor_scan -n {shlex.quote(name)} -i {a.interval} -c {a.samples}"
+    cmd = (f"nohup {launch} > {shlex.quote(name)}.log 2>&1 & {scan}") if launch else scan
+    raw = t.run(cmd)
+    if launch and not a.keep:
+        t.run(f"slay -f {shlex.quote(name)} 2>/dev/null; true", check=False)
+    app_log = t.run(f"cat {shlex.quote(name)}.log 2>/dev/null; true", check=False) if launch else ""
+    return raw, app_log
+
+
+def finish(a, name, raw, label):
+    meta, samples = parse(raw.splitlines())
+    data = analyze(meta, samples, app=name, interval=a.interval, run_label=label)
+    write_js(data, a.out)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    save_run(f"{name}-{stamp}", raw, data)
+    summarize(data)
+    print(f"report data: {os.path.relpath(a.out)}  (raw capture: runs/{name}-{stamp}.jsonl)")
+
+
+def cmd_run(a):
+    binary = os.path.join(ROOT, "samples", a.app)
+    if not os.path.exists(binary):
+        sys.exit(f"{binary} not found; run `qnx_doctor.py build` first")
+    t = Target(a.host, a.port, a.user)
+    t.copy(binary)
+    launch = " ".join(shlex.quote(x) for x in [f"./{a.app}"] + a.args)
+    raw, app_log = capture(t, a, a.app, launch)
+    if app_log.strip():
+        print("--- app output on target ---\n" + app_log.rstrip() + "\n---")
+    finish(a, a.app, raw, " ".join([a.app] + a.args))
+
+
+def cmd_scan(a):
+    t = Target(a.host, a.port, a.user)
+    raw, _ = capture(t, a, a.name)
+    finish(a, a.name, raw, a.name)
+
+
+def cmd_analyze(a):
+    with open(a.raw) as f:
+        raw = f.read()
+    meta, samples = parse(raw.splitlines())
+    data = analyze(meta, samples, app=a.app, interval=meta.get("interval_ms"), run_label=a.app)
+    write_js(data, a.out)
+    summarize(data)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--host", default="localhost")
+    p.add_argument("--port", type=int, default=2222)
+    p.add_argument("--user", default="qnxuser")
+    p.add_argument("--interval", type=int, default=50, help="ms between samples")
+    p.add_argument("--samples", type=int, default=60, help="number of samples")
+    p.add_argument("--out", default=os.path.join(ROOT, "report", "data.js"))
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("build").set_defaults(fn=cmd_build)
+    r = sub.add_parser("run")
+    r.add_argument("app")
+    r.add_argument("args", nargs=argparse.REMAINDER)
+    r.add_argument("--keep", action="store_true", help="leave the app running afterwards")
+    r.set_defaults(fn=cmd_run)
+    s = sub.add_parser("scan")
+    s.add_argument("name")
+    s.set_defaults(fn=cmd_scan)
+    z = sub.add_parser("analyze")
+    z.add_argument("raw")
+    z.add_argument("--app", help="exact process name to keep")
+    z.set_defaults(fn=cmd_analyze)
+    a = p.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

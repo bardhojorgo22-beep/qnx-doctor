@@ -5,8 +5,8 @@ deadlocks (as a wait-for graph), priority inversion and thread-state timelines i
 
 Built for the QNX Global Hackathon, category: Developer Tooling and Host Tools. License: MIT.
 
-**Status: early skeleton.** The report page in `report/` currently shows clearly labeled sample data.
-The scanner is being built.
+**Status: scanner, samples and host tool work on QNX 8.0 (see `docs/DEVLOG.md` for real runs).**
+Kernel-trace timeline (tracelogger) is next; until then the timeline comes from procfs sampling.
 
 ## Tested environment
 
@@ -34,6 +34,19 @@ The scanner is being built.
 "Non-directory 'bin' has child nodes" and damages `ifs.bin`. Boot QEMU directly with the script.
 If the image is damaged: `cd ~/qnx800/images/qemu; rm -rf qemu; ./unpack_qemu_image.sh`.
 
+## Run QNX Doctor
+
+With the target booted (step 3 above) and passwordless ssh to it (`ssh-copy-id -p 2222 qnxuser@localhost`):
+```
+source ~/qnx800/qnxsdp-env.sh
+python3 host/qnx_doctor.py build                         # qcc: scanner + all samples
+python3 host/qnx_doctor.py run deadlock_demo             # deploy, start, sample, stop, analyze
+python3 host/qnx_doctor.py run inversion_demo 3000
+python3 host/qnx_doctor.py scan my_app                   # sample an app already running on the target
+```
+Each run writes `report/data.js` and keeps the raw capture in `runs/`. The scanner needs root to resolve mutex owners;
+the tool uses `sudo -n` on the target when it is available (it is for `qnxuser` on the QEMU image).
+
 ## View the report page
 
 Open `report/index.html` in a browser. No build step.
@@ -42,7 +55,9 @@ Open `report/index.html` in a browser. No build step.
 
 - `hello/` - toolchain smoke test (QNX evidence)
 - `scripts/` - QEMU boot script
-- `scanner/` - target-side scanner (planned)
-- `samples/` - buggy and fixed example programs (planned)
-- `report/` - HTML report page and its data
+- `scanner/` - target-side scanner (C, runs on QNX): one JSON line per thread
+- `samples/` - buggy and fixed example programs (deadlock, mutex deadlock, priority inversion)
+- `host/` - host tool (Python 3, stdlib only): deploy, sample, wait-for graph, findings
+- `runs/` - raw captures from real QNX runs and the report data made from them
+- `report/` - HTML report page and its data (`sample-data.js` is the original design placeholder)
 - `docs/` - tutorial (planned)

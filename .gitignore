@@ -6,3 +6,4 @@ samples/*
 hello/hello
 *.o
 *.jsonl
+!runs/*.jsonl

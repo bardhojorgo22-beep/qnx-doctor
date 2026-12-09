@@ -113,3 +113,54 @@ Coverage over the whole system: TLS keys read for 113 of 156 threads (the misses
 formula ok: 113 mismatch: 0
 ```
 The scanner uses that formula only as a fallback when the owner's TLS cannot be read, labelled `"owner_how":"inferred"`.
+
+## 2026-12-09 - Step 3: host tool (`host/qnx_doctor.py`, Python stdlib only)
+
+Scanner v0.3 adds `-i <ms> -c <count>`: repeated samples, each starting with `{"type":"sample","t_ms":..}`.
+The host tool deploys the app and scanner over scp (upload to a temp name + `mv`, because one plain scp over the
+scanner failed with `dest open "./qnx_doctor_scan": Failure` right after a run), starts the app with nohup, samples it every 50 ms,
+stops it with `slay`, then analyzes:
+- wait-for edges: SEND/REPLY -> busy (non-RECEIVE) threads of `wait.pid` (procnto pid 1 and remote nodes skipped; a SEND is
+  not a wait if a thread of the server is RECEIVE-blocked on that chid), MUTEX -> resolved owner, JOIN -> joined tid.
+- deadlock = a strongly connected component with no edge leaving it (every member waits only on members).
+- priority inversion = MUTEX waiter whose owner has a lower *effective* priority (not boosted) and is not running.
+- timeline from the samples; blocked segments are back-dated with the kernel's `nsec_since_block`.
+
+```
+$ python3 host/qnx_doctor.py --samples 80 run deadlock_demo
+deadlock_demo: A=8425503 B=8425504 C=8425505
+threads: 4, wait-for edges: 3, findings: 1
+  [critical] Deadlock: A_client → B_server → C_server → A_client
+  detail: ... C_server is SEND-blocked for 3668 ms (sample at 3951 ms), so the cycle closed at about 284 ms.
+  fix: C_server's MsgSend to A_client is never received, because A_client is itself blocked. ...
+$ python3 host/qnx_doctor.py --samples 80 run deadlock_demo_fixed
+threads: 4, wait-for edges: 0, findings: 0
+$ python3 host/qnx_doctor.py --samples 80 run inversion_demo 3000
+RESULT inversion_demo: high-priority thread waited 3255.0 ms for the mutex
+  [serious] Priority inversion: H_control (prio 30) waited ≥3224 ms on L_logger (prio 10)
+$ python3 host/qnx_doctor.py --samples 80 run inversion_demo_fixed 3000
+RESULT inversion_demo_fixed: high-priority thread waited 252.8 ms for the mutex
+threads: 4, wait-for edges: 1, findings: 0
+$ python3 host/qnx_doctor.py --samples 40 run mutex_deadlock_demo
+  [critical] Deadlock: T1_transfer → T2_report → T1_transfer
+  [warning] mutex_deadlock_demo.1 is blocked behind the deadlock      (main thread JOIN-waits on T1)
+$ python3 host/qnx_doctor.py --samples 40 run mutex_deadlock_demo_fixed
+threads: 3, wait-for edges: 1, findings: 0
+```
+Why the fixed inversion run is clean, from its raw capture (`runs/inversion_demo_fixed-*.jsonl`):
+```
+50.7 L_logger RUNNING prio 30 real 10        <- inherited H's priority
+50.7 H_control MUTEX prio 30 real 30 owner_tid 2
+300.5 L_logger READY prio 10 real 10        <- back to base prio after unlocking
+```
+Proved: the tool detects both deadlock types and the inversion on real QNX 8.0 runs, reports nothing for the fixed
+versions, and the kernel-measured wait (3224 ms) agrees with the app's own measurement (3255 ms).
+
+Bugs found and fixed while doing this (all on the same captures, re-analyzed offline with `analyze`):
+- "cycle closed at about 0 ms": the detail mixed blocked_ns from the last sample with the time of the first. Now one sample.
+- "the last thread to block was A_client": wrong. All three blocked within the same ms and `nsec_since_block` has ms
+  resolution (debug.h comment), so that claim was dropped. The fix text now names the SEND edge in the cycle instead.
+- M_hog showed as `inversion_demo.4`: a dead thread has no name in the last sample; the last non-empty name is kept.
+
+All raw captures are committed in `runs/*.jsonl` with the generated `runs/*.js`. Schema check of every generated file: OK.
+Not yet checked: rendering of report/index.html with the real data (no browser in WSL).

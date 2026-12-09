@@ -20,7 +20,8 @@
  *                     debug_thread_t.tls by matching its __pid/__tid fields
  *   sys/states.h      STATE_* values
  *
- * Usage: qnx_doctor_scan [-p pid] [-n name-substring]
+ * Usage: qnx_doctor_scan [-p pid] [-n name-substring] [-i interval_ms -c count]
+ *   -i/-c take `count` samples `interval_ms` apart; each begins with a {"type":"sample","t_ms":..} line.
  * Reading other users' processes (and mutex memory via /proc/<pid>/as) needs root.
  */
 #include <stdio.h>
@@ -266,35 +267,11 @@ static void scan_pid(pid_t pid, const char *filter)
     close(ctl);
 }
 
-int main(int argc, char **argv)
+static void scan_all(pid_t only, const char *filter)
 {
-    pid_t only = 0;
-    const char *filter = NULL;
-    int c;
-    while ((c = getopt(argc, argv, "p:n:")) != -1) {
-        if (c == 'p') only = atoi(optarg);
-        else if (c == 'n') filter = optarg;
-        else { fprintf(stderr, "usage: %s [-p pid] [-n name]\n", argv[0]); return 2; }
-    }
-
-    struct utsname u;
-    uname(&u);
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    printf("{\"type\":\"meta\",\"scanner\":\"qnx_doctor_scan 0.2\",\"host\":");
-    json_str(u.nodename);
-    printf(",\"sysname\":");
-    json_str(u.sysname);
-    printf(",\"release\":");
-    json_str(u.release);
-    printf(",\"machine\":");
-    json_str(u.machine);
-    printf(",\"time\":%lld,\"euid\":%d}\n", (long long)ts.tv_sec, (int)geteuid());
-
-    if (only) { scan_pid(only, filter); return 0; }
-
+    if (only) { scan_pid(only, filter); return; }
     DIR *d = opendir("/proc");
-    if (!d) { perror("opendir /proc"); return 1; }
+    if (!d) { perror("opendir /proc"); exit(1); }
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
         char *end;
@@ -303,5 +280,61 @@ int main(int argc, char **argv)
         scan_pid((pid_t)pid, filter);
     }
     closedir(d);
+}
+
+static double mono_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+}
+
+int main(int argc, char **argv)
+{
+    pid_t only = 0;
+    const char *filter = NULL;
+    long interval_ms = 0, count = 1;
+    int c;
+    while ((c = getopt(argc, argv, "p:n:i:c:")) != -1) {
+        if (c == 'p') only = atoi(optarg);
+        else if (c == 'n') filter = optarg;
+        else if (c == 'i') interval_ms = atol(optarg);
+        else if (c == 'c') count = atol(optarg);
+        else {
+            fprintf(stderr, "usage: %s [-p pid] [-n name] [-i interval_ms -c count]\n", argv[0]);
+            return 2;
+        }
+    }
+    if (count < 1) count = 1;
+
+    struct utsname u;
+    uname(&u);
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    printf("{\"type\":\"meta\",\"scanner\":\"qnx_doctor_scan 0.3\",\"host\":");
+    json_str(u.nodename);
+    printf(",\"sysname\":");
+    json_str(u.sysname);
+    printf(",\"release\":");
+    json_str(u.release);
+    printf(",\"machine\":");
+    json_str(u.machine);
+    printf(",\"time\":%lld,\"euid\":%d,\"interval_ms\":%ld,\"count\":%ld}\n",
+           (long long)ts.tv_sec, (int)geteuid(), interval_ms, count);
+
+    /* Repeated samples: each starts with a "sample" line holding its time since start. */
+    double t0 = mono_ms();
+    for (long k = 0; k < count; k++) {
+        double due = t0 + (double)k * interval_ms;
+        double now = mono_ms();
+        if (due > now) {
+            long us = (long)((due - now) * 1000.0);
+            struct timespec d = { us / 1000000, (us % 1000000) * 1000 };
+            nanosleep(&d, NULL);
+        }
+        printf("{\"type\":\"sample\",\"seq\":%ld,\"t_ms\":%.1f}\n", k, mono_ms() - t0);
+        scan_all(only, filter);
+        fflush(stdout);
+    }
     return 0;
 }
