@@ -114,6 +114,7 @@ Other commands:
 python3 host/qnx_doctor.py --help
 python3 host/qnx_doctor.py run --trace inversion_demo 1500      # arguments after the app go to the app
 python3 host/qnx_doctor.py scan --trace my_app                  # an app already running on the target
+python3 host/qnx_doctor.py run --trace path/to/my_app --my-flag  # your own QNX binary
 python3 host/qnx_doctor.py analyze runs/deadlock_demo-20261209-025959.jsonl --app deadlock_demo --kev runs/deadlock_demo-20261209-025959.kev.gz
 python3 -m unittest discover -s tests -v                        # tests on saved runs, no target needed
 ```
@@ -174,7 +175,9 @@ who owns a mutex, so the graph still comes from the scanner. If tracing fails, t
 - **Needs root on the target** (passwordless `sudo`, as on the QEMU image) to read other processes' memory and to
   run `tracelogger`. Without it, mutex owners are missing and `--trace` falls back to sampling.
 - **Traces are large:** about 5 MB per 3 seconds (1.3 MB gzipped) with kernel calls and interrupts filtered out.
-- `run` launches a program from `samples/`; for your own program, start it on the target yourself and use `scan`.
+- `run` takes a program from `samples/` or a path to any QNX x86_64 binary; arguments after it go to the program.
+  For a program that needs its own setup, start it on the target yourself and use `scan NAME`.
+- The tool exits with 0 whenever the analysis ran, also when it found bugs; read the findings, not the exit code.
 - The report's dates come from the target's clock (shown in UTC).
 
 ## Project layout

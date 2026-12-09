@@ -1,0 +1,208 @@
+"""Tests for QNX Doctor's host-side analysis. No QNX target needed.
+
+Run from the repository root:  python3 -m unittest discover -s tests -v
+
+The "saved run" tests use real captures from the QEMU target in runs/. The kernel-trace test also needs the SDP's
+traceprinter (found the same way the tool finds it) and is skipped without it.
+"""
+import os
+import sys
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "host"))
+import qnx_doctor as q  # noqa: E402
+
+RUNS = os.path.join(ROOT, "runs")
+DATA = os.path.join(ROOT, "tests", "data")
+
+
+def thread(pid, tid, state, prio=10, real=None, wait=None, name="", proc="app", blocked_ns=0):
+    t = {"type": "thread", "pid": pid, "tid": tid, "proc": proc, "name": name or f"t{tid}", "prio": prio,
+         "real_prio": real if real is not None else prio, "state_name": state, "blocked_ns": blocked_ns}
+    if wait:
+        t["wait"] = wait
+    return t
+
+
+def sample(*threads):
+    return {(t["pid"], t["tid"]): t for t in threads}
+
+
+def load_run(name):
+    with open(os.path.join(RUNS, name)) as f:
+        return q.parse(f.read().splitlines())
+
+
+class WaitForEdges(unittest.TestCase):
+    def test_send_to_busy_server_is_an_edge(self):
+        s = sample(thread(10, 1, "SEND", wait={"kind": "send", "nd": 0, "pid": 20, "chid": 1}),
+                   thread(20, 1, "REPLY", wait={"kind": "reply", "nd": 0, "pid": 30, "chid": 1}))
+        self.assertIn(("p10t1", "p20t1", "SEND"), q.edges_for(s))
+
+    def test_send_while_server_receives_on_that_channel_is_not_an_edge(self):
+        s = sample(thread(10, 1, "SEND", wait={"kind": "send", "nd": 0, "pid": 20, "chid": 1}),
+                   thread(20, 1, "RECEIVE", wait={"kind": "receive", "chid": 1}))
+        self.assertEqual(q.edges_for(s), [])
+
+    def test_waits_on_procnto_and_remote_nodes_are_skipped(self):
+        s = sample(thread(10, 1, "REPLY", wait={"kind": "reply", "nd": 0, "pid": 1, "chid": 1}),
+                   thread(11, 1, "REPLY", wait={"kind": "reply", "nd": 3, "pid": 20, "chid": 1}),
+                   thread(20, 1, "RUNNING"))
+        self.assertEqual(q.edges_for(s), [])
+
+    def test_mutex_edge_goes_to_resolved_owner(self):
+        s = sample(thread(10, 3, "MUTEX", prio=30, wait={"kind": "mutex", "owner_pid": 10, "owner_tid": 2}),
+                   thread(10, 2, "READY"))
+        self.assertEqual(q.edges_for(s), [("p10t3", "p10t2", "MUTEX")])
+
+    def test_mutex_without_owner_has_no_edge(self):
+        s = sample(thread(10, 3, "MUTEX", wait={"kind": "mutex", "addr": "0x10"}), thread(10, 2, "READY"))
+        self.assertEqual(q.edges_for(s), [])
+
+
+class CycleSearch(unittest.TestCase):
+    def test_three_cycle_is_a_deadlock(self):
+        e = [("a", "b", "REPLY"), ("b", "c", "REPLY"), ("c", "a", "SEND")]
+        self.assertEqual(q.deadlocks({"a", "b", "c"}, e), [{"a", "b", "c"}])
+
+    def test_cycle_with_a_way_out_is_not_a_deadlock(self):
+        # a and b wait on each other, but a may also be served by d, which is not waiting
+        e = [("a", "b", "SEND"), ("b", "a", "SEND"), ("a", "d", "SEND")]
+        self.assertEqual(q.deadlocks({"a", "b", "d"}, e), [])
+
+    def test_self_wait_is_a_deadlock(self):
+        self.assertEqual(q.deadlocks({"a"}, [("a", "a", "MUTEX")]), [{"a"}])
+
+    def test_chain_is_not_a_deadlock(self):
+        self.assertEqual(q.deadlocks({"a", "b", "c"}, [("a", "b", "JOIN"), ("b", "c", "MUTEX")]), [])
+
+    def test_two_separate_deadlocks(self):
+        e = [("a", "b", "MUTEX"), ("b", "a", "MUTEX"), ("x", "y", "REPLY"), ("y", "x", "SEND"), ("w", "a", "JOIN")]
+        found = sorted(sorted(k) for k in q.deadlocks({"a", "b", "x", "y", "w"}, e))
+        self.assertEqual(found, [["a", "b"], ["x", "y"]])
+
+    def test_cycle_order_walks_the_loop(self):
+        e = [("a", "b", "REPLY"), ("b", "c", "REPLY"), ("c", "a", "SEND")]
+        order = q.cycle_order({"a", "b", "c"}, e)
+        self.assertEqual(len(order), 3)
+        for x, y in zip(order, order[1:] + order[:1]):
+            self.assertIn((x, y), {(a, b) for a, b, _ in e})
+
+
+class Inversion(unittest.TestCase):
+    def _run(self, owner_prio):
+        samples = [(0.0, sample(
+            thread(10, 3, "MUTEX", prio=30, name="H", wait={"kind": "mutex", "owner_pid": 10, "owner_tid": 2},
+                   blocked_ns=40_000_000),
+            thread(10, 2, "READY", prio=owner_prio, real=10, name="L"),
+            thread(10, 4, "RUNNING", prio=20, name="M")))]
+        return q.analyze({"interval_ms": 50}, samples, app="app")
+
+    def test_unboosted_owner_is_an_inversion(self):
+        d = self._run(owner_prio=10)
+        self.assertEqual([f["severity"] for f in d["findings"]], ["serious"])
+        self.assertIn("M (prio 20)", d["findings"][0]["detail"])
+
+    def test_boosted_owner_is_not_an_inversion(self):
+        self.assertEqual(self._run(owner_prio=30)["findings"], [])
+
+
+class TraceParsing(unittest.TestCase):
+    def setUp(self):
+        with open(os.path.join(DATA, "trace_snippet.txt")) as f:
+            self.tr = q.parse_trace(f.read())
+
+    def test_header_names_and_sorting(self):
+        self.assertEqual(self.tr["cps"], 1_000_000)
+        self.assertEqual(self.tr["pnames"], {500: "demo"})
+        self.assertEqual(self.tr["tnames"], {(500, 2): "L_logger"})
+        times = [e[0] for e in self.tr["events"]]
+        self.assertEqual(times, sorted(times))          # CPU buffers interleave; events must be time-sorted
+
+    def test_timeline_segments_with_priority(self):
+        segs = q.trace_timeline(self.tr, {(500, 2), (500, 3)}, 1_000_000, 100.0)
+        self.assertEqual(segs[(500, 2)], [[0.0, 50.0, "run", 10], [50.0, 66.656, "ready", 30],
+                                          [66.656, 75.576, "run", 30]])          # ends at THDEAD
+        self.assertEqual(segs[(500, 3)], [[1.0, 76.576, "mutex", 30], [76.576, 100.0, "run", 30]])
+        self.assertNotIn((900, 1), segs)                 # other processes are ignored
+
+
+class SavedRuns(unittest.TestCase):
+    """Real captures from QNX 8.0 in QEMU (procfs samples only, no trace needed)."""
+
+    def analyze(self, name, app):
+        meta, samples = load_run(name)
+        return q.analyze(meta, samples, app=app)
+
+    def test_deadlock_demo(self):
+        d = self.analyze("deadlock_demo-20261209-025959.jsonl", "deadlock_demo")
+        crit = [f for f in d["findings"] if f["severity"] == "critical"]
+        self.assertEqual(len(crit), 1)
+        self.assertEqual(crit[0]["title"], "Deadlock: A_client → B_server → C_server → A_client")
+        self.assertIn("C_server's MsgSend to A_client is never received", crit[0]["fix"])
+        names = {t["id"]: t["name"] for t in d["threads"]}
+        cyc = {(names[e["from"]], names[e["to"]], e["kind"]) for e in d["waitFor"] if e["cycle"]}
+        self.assertEqual(cyc, {("A_client", "B_server", "REPLY"), ("B_server", "C_server", "REPLY"),
+                               ("C_server", "A_client", "SEND")})
+        parent = [t for t in d["threads"] if t["name"] == "deadlock_demo.1"]
+        self.assertEqual(parent[0].get("waitsOn"), "procnto")   # parent in waitpid(): not part of the bug
+
+    def test_deadlock_demo_fixed_is_clean(self):
+        d = self.analyze("deadlock_demo_fixed-20261209-030005.jsonl", "deadlock_demo_fixed")
+        self.assertEqual(d["findings"], [])
+        self.assertFalse(any(e["cycle"] for e in d["waitFor"]))
+
+    def test_inversion_demo(self):
+        d = self.analyze("inversion_demo-20261209-030012.jsonl", "inversion_demo")
+        self.assertEqual([f["severity"] for f in d["findings"]], ["serious"])
+        self.assertIn("H_control (prio 30)", d["findings"][0]["title"])
+        self.assertIn("L_logger (prio 10)", d["findings"][0]["title"])
+        self.assertIn("M_hog (prio 20)", d["findings"][0]["detail"])
+
+    def test_inversion_demo_fixed_is_clean(self):
+        d = self.analyze("inversion_demo_fixed-20261209-030018.jsonl", "inversion_demo_fixed")
+        self.assertEqual(d["findings"], [])
+
+    def test_mutex_deadlock_demo(self):
+        d = self.analyze("mutex_deadlock_demo-20261209-024856.jsonl", "mutex_deadlock_demo")
+        self.assertEqual(d["findings"][0]["severity"], "critical")
+        self.assertIn(d["findings"][0]["title"], ("Deadlock: T1_transfer → T2_report → T1_transfer",
+                                                  "Deadlock: T2_report → T1_transfer → T2_report"))
+        self.assertIn("one global order", d["findings"][0]["fix"])
+
+    def test_mutex_deadlock_demo_fixed_is_clean(self):
+        d = self.analyze("mutex_deadlock_demo_fixed-20261209-024901.jsonl", "mutex_deadlock_demo_fixed")
+        self.assertEqual(d["findings"], [])
+
+    def test_timeline_states_are_known(self):
+        d = self.analyze("deadlock_demo-20261209-025959.jsonl", "deadlock_demo")
+        for segs in d["timeline"].values():
+            for a, b, st in segs:
+                self.assertIn(st, ("run", "ready", "send", "reply", "mutex", "idle"))
+                self.assertLess(a, b)
+
+
+@unittest.skipUnless(q.find_traceprinter(), "traceprinter (QNX SDP) not available")
+class SavedTrace(unittest.TestCase):
+    def test_inversion_trace_matches_the_apps_own_measurement(self):
+        import gzip
+        import subprocess
+        os.makedirs(q.WORK, exist_ok=True)
+        kev = os.path.join(q.WORK, "test-inversion.kev")
+        with open(kev, "wb") as f:
+            f.write(gzip.open(os.path.join(RUNS, "inversion_demo-20261209-030012.kev.gz")).read())
+        tr = q.parse_trace(subprocess.run([q.find_traceprinter(), "-f", kev], capture_output=True,
+                                          text=True, check=True).stdout)
+        meta, samples = load_run("inversion_demo-20261209-030012.jsonl")
+        d = q.analyze(meta, samples, app="inversion_demo", trace=tr)
+        h = [t for t in d["threads"] if t["name"] == "H_control"][0]
+        mutex = [s for s in d["timeline"][h["id"]] if s[2] == "mutex" and s[1] - s[0] > 100]
+        self.assertEqual(len(mutex), 1)
+        # the app printed "high-priority thread waited 1753.2 ms for the mutex" in this run
+        self.assertAlmostEqual(mutex[0][1] - mutex[0][0], 1753.2, delta=1.0)
+        self.assertIn("waited 1753 ms", d["findings"][0]["title"])
+
+
+if __name__ == "__main__":
+    unittest.main()

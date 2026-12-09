@@ -4,197 +4,100 @@ window.QNX_DOCTOR_DATA = {
   "sample": false,
   "app": "deadlock_demo",
   "target": "qnxqemu - QNX 8.0.0 - x86pc",
-  "durationMs": 3484,
-  "method": "kernel trace (tracelogger, 155502 thread events) + procfs scans every 50 ms for the wait-for graph",
-  "capturedAt": 1796781888
+  "durationMs": 1000,
+  "method": "procfs sampling every 50 ms (20 samples), qnx_doctor_scan on target",
+  "capturedAt": 1796782164,
+  "appOutput": [
+   "deadlock_demo: A=18993184 B=18993185 C=18993186 (Ctrl+C or kill 18989087 to stop)",
+   "[A pid 18993184] sending job 1 to B",
+   "[C pid 18993186] notifying A (blocking MsgSend)",
+   "C MsgSend: QNX_DOCTOR_EXIT=0"
+  ]
  },
  "threads": [
   {
-   "id": "p15613982t1",
+   "id": "p18989087t1",
    "name": "deadlock_demo.1",
    "prio": 10,
    "waitsOn": "procnto"
   },
   {
-   "id": "p15626273t1",
+   "id": "p18993184t1",
    "name": "A_client",
    "prio": 10
   },
   {
-   "id": "p15626274t1",
+   "id": "p18993185t1",
    "name": "B_server",
    "prio": 10
   },
   {
-   "id": "p15626275t1",
+   "id": "p18993186t1",
    "name": "C_server",
    "prio": 10
   }
  ],
  "timeline": {
-  "p15613982t1": [
+  "p18989087t1": [
    [
-    0.0,
-    3484.433,
-    "reply",
-    10
+    0,
+    1000,
+    "reply"
    ]
   ],
-  "p15626273t1": [
+  "p18993184t1": [
    [
-    0.0,
-    285.28,
-    "idle",
-    10
+    0,
+    280,
+    "idle"
    ],
    [
-    285.28,
-    285.312,
-    "ready",
-    10
-   ],
-   [
-    285.312,
-    285.34,
-    "run",
-    10
-   ],
-   [
-    285.34,
-    285.353,
-    "reply",
-    10
-   ],
-   [
-    285.353,
-    285.353,
-    "ready",
-    10
-   ],
-   [
-    285.353,
-    285.357,
-    "run",
-    10
-   ],
-   [
-    285.357,
-    285.37,
-    "reply",
-    10
-   ],
-   [
-    285.37,
-    285.371,
-    "ready",
-    10
-   ],
-   [
-    285.371,
-    285.372,
-    "run",
-    10
-   ],
-   [
-    285.372,
-    3484.433,
-    "reply",
-    10
+    280,
+    1000,
+    "reply"
    ]
   ],
-  "p15626274t1": [
+  "p18993185t1": [
    [
-    0.0,
-    285.372,
-    "idle",
-    10
+    0,
+    280,
+    "idle"
    ],
    [
-    285.372,
-    285.375,
-    "run",
-    10
-   ],
-   [
-    285.375,
-    3484.433,
-    "reply",
-    10
+    280,
+    1000,
+    "reply"
    ]
   ],
-  "p15626275t1": [
+  "p18993186t1": [
    [
-    0.0,
-    285.375,
-    "idle",
-    10
+    0,
+    280,
+    "idle"
    ],
    [
-    285.375,
-    285.383,
-    "run",
-    10
-   ],
-   [
-    285.383,
-    285.385,
-    "reply",
-    10
-   ],
-   [
-    285.385,
-    285.385,
-    "ready",
-    10
-   ],
-   [
-    285.385,
-    285.388,
-    "run",
-    10
-   ],
-   [
-    285.388,
-    285.39,
-    "reply",
-    10
-   ],
-   [
-    285.39,
-    285.414,
-    "ready",
-    10
-   ],
-   [
-    285.414,
-    285.415,
-    "run",
-    10
-   ],
-   [
-    285.415,
-    3484.433,
-    "send",
-    10
+    280,
+    1000,
+    "send"
    ]
   ]
  },
  "waitFor": [
   {
-   "from": "p15626273t1",
-   "to": "p15626274t1",
+   "from": "p18993184t1",
+   "to": "p18993185t1",
    "kind": "REPLY",
    "cycle": true
   },
   {
-   "from": "p15626274t1",
-   "to": "p15626275t1",
+   "from": "p18993185t1",
+   "to": "p18993186t1",
    "kind": "REPLY",
    "cycle": true
   },
   {
-   "from": "p15626275t1",
-   "to": "p15626273t1",
+   "from": "p18993186t1",
+   "to": "p18993184t1",
    "kind": "SEND",
    "cycle": true
   }
@@ -202,7 +105,7 @@ window.QNX_DOCTOR_DATA = {
  "annotations": [
   {
    "type": "point",
-   "t": 285,
+   "t": 275,
    "label": "deadlock forms",
    "severity": "critical"
   }
@@ -211,7 +114,7 @@ window.QNX_DOCTOR_DATA = {
   {
    "severity": "critical",
    "title": "Deadlock: A_client → B_server → C_server → A_client",
-   "detail": "3 threads wait on each other (REPLY, SEND) and none can run again. A_client is REPLY-blocked for 2672 ms; B_server is REPLY-blocked for 2673 ms; C_server is SEND-blocked for 2673 ms (sample at 2950 ms), so the cycle closed at about 278 ms. Kernel trace: C_server was the last to block, at 285.4 ms; from then on none of these threads ran again.",
+   "detail": "3 threads wait on each other (REPLY, SEND) and none can run again. A_client is REPLY-blocked for 676 ms; B_server is REPLY-blocked for 676 ms; C_server is SEND-blocked for 677 ms (sample at 950 ms), so the cycle closed at about 275 ms.",
    "fix": "C_server's MsgSend to A_client is never received, because A_client is itself blocked. Break the message cycle: make that hop non-blocking (MsgSendPulse instead of MsgSend), or enforce a send hierarchy so blocking messages only flow one way."
   }
  ]

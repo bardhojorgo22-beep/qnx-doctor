@@ -1,0 +1,19 @@
+TRACEPRINTER version 1.02
+ -- HEADER FILE INFORMATION --
+  TRACE_CYCLES_PER_SEC:: 1000000
+ -- KERNEL EVENTS --
+t:0x00000000000f4240 CPU:00 PROCESS         :PROCCREATE_NAME
+                      ppid:1
+                       pid:500
+                      name:./demo
+t:0x00000000000f4240 CPU:00 PROCESS         :PROCTHREAD_NAME
+                       pid:500
+                       tid:2
+                      name:L_logger
+t:0x00000000000f4240 CPU:00 THREAD          :THRUNNING          pid:500 tid:2 priority:10 policy:1
+t:0x0000000000100590 CPU:00 THREAD          :THREADY            pid:500 tid:2 priority:30 policy:1
+t:0x00000000000f4628 CPU:01 THREAD          :THMUTEX            pid:500 tid:3 priority:30 policy:1
+t:0x00000000001046a0 CPU:00 THREAD          :THRUNNING          pid:500 tid:2 priority:30 policy:1
+t:0x0000000000106978 CPU:00 THREAD          :THDEAD             pid:500 tid:2 priority:30 policy:1
+t:0x0000000000106d60 CPU:01 THREAD          :THRUNNING          pid:500 tid:3 priority:30 policy:1
+t:0x0000000000106d60 CPU:01 THREAD          :THRUNNING          pid:900 tid:1 priority:10 policy:2

@@ -345,3 +345,45 @@ kernel trace: 150790 thread events, saved runs/mutex_deadlock_demo-20261209-0302
 Not run, on purpose: `unpack_qemu_image.sh` (would overwrite the image of the running target), `boot-qnx.sh` (QEMU
 already running in Joani's terminal), `ssh-keygen` (would ask to overwrite the existing key). The unittest line
 points at tests/, which come in the next task.
+
+## 2026-12-09 - Robustness, --help, tests
+
+Error handling in `host/qnx_doctor.py`, each case run for real (`.work/crash_demo` is `tests/target/crash_demo.c`,
+which segfaults 200 ms after start; `.work/hello` is the hello sample):
+```
+$ qnx_doctor.py run --port 2299 deadlock_demo
+error: cannot reach the QNX target qnxuser@localhost (ssh: connect to host localhost port 2299: Connection refused)
+  the target is not running or still booting: start scripts/boot-qnx.sh and wait for login:       exit=1
+$ qnx_doctor.py run --samples 20 .work/crash_demo
+crash_demo: about to crash
+Memory fault (core dumped)
+  [critical] crash_demo was killed by signal 11 (SIGSEGV) about 201 ms into the capture         exit=0
+$ qnx_doctor.py run --samples 10 .work/hello
+error: hello was not running during the capture: it exited or crashed at once, or the name is wrong.  exit=1
+$ qnx_doctor.py run nosuch_demo          -> error: .../samples/nosuch_demo not found; run `qnx_doctor.py build` first
+$ qnx_doctor.py analyze runs/nope.jsonl  -> error: runs/nope.jsonl not found
+$ qnx_doctor.py run --samples 0 ...      -> qnx_doctor.py: error: --interval and --samples must be positive (exit 2)
+$ (no SDP env) qnx_doctor.py build       -> error: qcc not found: run `source ~/qnx800/qnxsdp-env.sh` first
+```
+- First version of the crash case said "no deadlock or priority inversion found" with exit 0, which is misleading. Now the app
+  runs under `sh -c '<app>; echo QNX_DOCTOR_EXIT=$?'` and an early non-zero exit becomes a finding (128+N = signal N).
+  The marker can follow output without a newline (`C MsgSend: QNX_DOCTOR_EXIT=0` was seen), so it is matched anywhere in a line.
+- "Exits at once" printed the app output twice; "qcc not found" appeared before the buffered "qcc ..." line. Both fixed.
+- Ctrl+C during a capture: the `slay` of the app now runs in a `finally`, so the app is not left running (not tested
+  with a real Ctrl+C).
+- Tracing failure: a missing .kev now reports tracelogger's last log lines and falls back (fallback path tested in step 4).
+- `run` accepts a path to any QNX binary. `--help` documents every command and option.
+- Inversion title now uses the trace's exact wait when there is a trace: "waited 1753 ms" instead of the sample's "≥1517 ms".
+
+Tests: `tests/test_analysis.py` (unittest, no target needed): wait-for edges (SEND to busy/receiving server, procnto
+and remote waits skipped, mutex owner), cycle search (3-cycle, cycle with a way out, self-wait, chain, two separate
+deadlocks, cycle order), inversion (unboosted vs boosted owner), traceprinter parsing on `tests/data/trace_snippet.txt`
+(out-of-order CPU events, names, priorities, THDEAD), the six saved demo captures, and one saved kernel trace whose H_control
+mutex wait must equal the app's own 1753.2 ms within 1 ms (skipped without traceprinter).
+```
+$ python3 -m unittest discover -s tests -v
+Ran 23 tests in 0.437s
+OK
+```
+Mutation check: making `deadlocks()` ignore 1- and 2-cycles gives `FAILED (failures=2, errors=1)`, so the tests do catch it.
+Test-only runs (crash_demo, hello, one deadlock_demo) were deleted from runs/.

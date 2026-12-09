@@ -42,16 +42,41 @@ BLOCKING = {"SEND", "REPLY", "MUTEX", "JOIN"}
 
 # ---------------------------------------------------------------- target access
 
+def die(msg, code=1):
+    print(f"error: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
 class Target:
     def __init__(self, host, port, user):
         self.dest = f"{user}@{host}"
         self.ssh = ["ssh", "-p", str(port), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
         self.scp = ["scp", "-q", "-P", str(port), "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new"]
 
+    def check(self):
+        """Fail early, with a hint, when the target cannot be reached without a password."""
+        try:
+            r = subprocess.run(self.ssh + ["-o", "ConnectTimeout=5", self.dest, "uname -sr"],
+                               capture_output=True, text=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            die(f"the target {self.dest} did not answer within 20 s. Is QEMU running (scripts/boot-qnx.sh)?")
+        if r.returncode == 0:
+            return r.stdout.strip()
+        err = r.stderr.strip()
+        if "Connection refused" in err or "Connection reset" in err or "closed by remote host" in err:
+            hint = "the target is not running or still booting: start scripts/boot-qnx.sh and wait for login:"
+        elif "Permission denied" in err:
+            hint = "ssh key login is not set up: see docs/TUTORIAL.md step 2 (ssh-copy-id -p PORT qnxuser@localhost)"
+        elif "Could not resolve" in err or "No route" in err or "timed out" in err:
+            hint = "check --host and --port"
+        else:
+            hint = "see the ssh error above"
+        die(f"cannot reach the QNX target {self.dest} ({err.splitlines()[-1] if err else 'no error text'})\n  {hint}")
+
     def run(self, cmd, check=True):
         r = subprocess.run(self.ssh + [self.dest, cmd], capture_output=True, text=True)
         if check and r.returncode != 0:
-            sys.exit(f"target command failed ({r.returncode}): {cmd}\n{r.stderr.strip()}")
+            die(f"target command failed ({r.returncode}): {cmd}\n{r.stderr.strip()}")
         return r.stdout
 
     def copy(self, *paths):
@@ -59,7 +84,9 @@ class Target:
         of the binary is still running or mapped on the target."""
         for p in paths:
             base = os.path.basename(p)
-            subprocess.run(self.scp + [p, f"{self.dest}:~/.{base}.new"], check=True)
+            r = subprocess.run(self.scp + [p, f"{self.dest}:~/.{base}.new"], capture_output=True, text=True)
+            if r.returncode != 0:
+                die(f"copying {p} to the target failed: {r.stderr.strip()}")
             self.run(f"mv -f .{shlex.quote(base)}.new {shlex.quote(base)}")
 
 
@@ -475,6 +502,9 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
                                      for a, b, st, _ in trace_segs.get((h["pid"], h["tid"]), [])
                                      if st == "run" and b > seg[0] and a < seg[1])
                        for k, h in r["hogs"].items()}
+            still = seg[1] >= end_ms - 1e-6
+            findings[-1]["title"] = (f"Priority inversion: {names[wk]} (prio {w['prio']}) waited "
+                                     f"{'≥' if still else ''}{seg[1] - seg[0]:.0f} ms on {names[ok]} (prio {o['prio']})")
             findings[-1]["detail"] += (
                 f" Kernel trace: {names[wk]} was blocked on the mutex from {seg[0]:.1f} to {seg[1]:.1f} ms "
                 f"({seg[1] - seg[0]:.1f} ms); in that time {names[ok]} ran for only {o_run:.1f} ms"
@@ -592,29 +622,56 @@ def cmd_build(a):
     srcs += sorted(os.path.join(sd, f) for f in os.listdir(sd) if f.endswith(".c"))
     for src in srcs:
         out = src[:-2]
-        print("qcc", os.path.relpath(src, ROOT))
-        subprocess.run(["qcc", "-Vgcc_ntox86_64", "-Wall", "-O2", src, "-o", out], check=True)
+        print("qcc", os.path.relpath(src, ROOT), flush=True)
+        try:
+            subprocess.run(["qcc", "-Vgcc_ntox86_64", "-Wall", "-O2", src, "-o", out], check=True)
+        except FileNotFoundError:
+            die("qcc not found: run `source ~/qnx800/qnxsdp-env.sh` first")
+        except subprocess.CalledProcessError:
+            die(f"qcc failed on {os.path.relpath(src, ROOT)}")
 
 
 def capture(t, a, name, launch=None):
     sp = sudo_prefix(t)
     t.copy(SCANNER)
     scan = f"{sp}./qnx_doctor_scan -n {shlex.quote(name)} -i {a.interval} -c {a.samples}"
-    cmd = (f"nohup {launch} > {shlex.quote(name)}.log 2>&1 & {scan}") if launch else scan
+    # the app runs under a small sh so its exit status lands in the log (a crash shows up as 128+signal)
+    wrapped = shlex.quote(f"{launch}; echo QNX_DOCTOR_EXIT=$?")
+    cmd = (f"nohup sh -c {wrapped} > {shlex.quote(name)}.log 2>&1 & {scan}") if launch else scan
     if a.trace:
         # kernel + interrupt classes off (-F1 -F2) keeps the file small; thread/process/comm events stay on
         secs = a.samples * a.interval / 1000.0 + 1.0
         cmd = (f"rm -f qnx_doctor.kev; {sp}tracelogger -w -s {secs:.1f} -F1 -F2 -f $HOME/qnx_doctor.kev "
                f"> tracelogger.log 2>&1 & TL=$!; sleep 0.5; {cmd}; wait $TL")
-    raw = t.run(cmd)
-    if launch and not a.keep:
-        t.run(f"slay -f {shlex.quote(name)} 2>/dev/null; true", check=False)
+    try:
+        raw = t.run(cmd)
+    finally:                                           # also on Ctrl+C or errors: do not leave the app running
+        if launch and not a.keep:
+            t.run(f"slay -f {shlex.quote(name)} 2>/dev/null; true", check=False)
     app_log = t.run(f"cat {shlex.quote(name)}.log 2>/dev/null; true", check=False) if launch else ""
     return raw, app_log
 
 
+EXIT_MARK = re.compile(r"QNX_DOCTOR_EXIT=(\d+)")
+
+
+def exit_status(app_log):
+    """Exit status the wrapper shell wrote to the app's log, or None if the app was still running."""
+    found = EXIT_MARK.findall(app_log)       # the marker can follow output that had no newline
+    return int(found[-1]) if found else None
+
+
+def app_lines(app_log):
+    """The app's output without the exit marker."""
+    out = [EXIT_MARK.sub("", l).rstrip() for l in app_log.rstrip().splitlines()]
+    return [l for l in out if l]
+
+
 def fetch_trace(t, dest):
-    subprocess.run(t.scp + [f"{t.dest}:qnx_doctor.kev", dest], check=True)
+    r = subprocess.run(t.scp + [f"{t.dest}:qnx_doctor.kev", dest], capture_output=True, text=True)
+    if r.returncode != 0:
+        log = t.run("tail -3 tracelogger.log 2>/dev/null; true", check=False).strip()
+        raise ValueError(f"no trace file on the target ({r.stderr.strip()}); tracelogger said: {log or 'nothing'}")
     tp = find_traceprinter()
     if not tp:
         sys.exit("traceprinter not found (source ~/qnx800/qnxsdp-env.sh or set TRACEPRINTER)")
@@ -642,9 +699,29 @@ def finish(a, name, raw, label, t=None, app_log=""):
     with open(os.path.join(RUNS, f"{name}-{stamp}.jsonl"), "w") as f:   # keep raw data even if analysis fails
         f.write(raw)
     meta, samples = parse(raw.splitlines())
+    if not samples:
+        die(f"the scanner returned no data (raw output saved in runs/{name}-{stamp}.jsonl)")
+    seen = [t_ms for t_ms, s in samples if any(v["proc"] == name for v in s.values())]
+    if not seen:
+        die(f"{name} was not running during the capture: it exited or crashed at once, or the name is wrong.\n"
+            f"  The scanner looks for a process named exactly '{name}'. Raw capture: runs/{name}-{stamp}.jsonl")
+    if seen[-1] < samples[-1][0]:
+        print(f"note: {name} exited about {seen[-1]:.0f} ms into the capture (its last sample); "
+              "the analysis uses the samples while it ran", file=sys.stderr)
     data = analyze(meta, samples, app=name, interval=a.interval, run_label=label, trace=trace)
+    status = exit_status(app_log)
+    if status is not None and seen[-1] < samples[-1][0] and status != 0:
+        sig = status - 128 if status > 128 else None
+        signame = {6: "SIGABRT", 7: "SIGEMT", 8: "SIGFPE", 9: "SIGKILL", 10: "SIGBUS", 11: "SIGSEGV"}.get(sig, "")
+        what = f"was killed by signal {sig}{' (' + signame + ')' if signame else ''}" if sig else f"exited with status {status}"
+        data["findings"].insert(0, {
+            "severity": "critical" if sig else "warning",
+            "title": f"{name} {what} about {seen[-1]:.0f} ms into the capture",
+            "detail": "The program stopped while QNX Doctor was watching it, so the rest of the report only covers "
+                      "the time before that. Its last output: " + " | ".join(app_lines(app_log))[-300:],
+            "fix": "Run it under the debugger or look at the core file (dumper) to find the faulting line."})
     if app_log:
-        data["meta"]["appOutput"] = app_log.rstrip().splitlines()[-30:]
+        data["meta"]["appOutput"] = app_lines(app_log)[-30:]
     write_js(data, a.out)
     write_js(data, os.path.join(RUNS, f"{name}-{stamp}.js"))
     write_index()
@@ -653,31 +730,42 @@ def finish(a, name, raw, label, t=None, app_log=""):
 
 
 def cmd_run(a):
-    binary = os.path.join(ROOT, "samples", a.app)
-    if not os.path.exists(binary):
-        sys.exit(f"{binary} not found; run `qnx_doctor.py build` first")
+    # APP is a program in samples/ or a path to any QNX x86_64 binary
+    binary = a.app if os.sep in a.app else os.path.join(ROOT, "samples", a.app)
+    name = os.path.basename(binary)
+    if not os.path.isfile(binary):
+        die(f"{binary} not found" + ("; run `qnx_doctor.py build` first" if os.sep not in a.app else ""))
     t = Target(a.host, a.port, a.user)
+    t.check()
     t.copy(binary)
-    launch = " ".join(shlex.quote(x) for x in [f"./{a.app}"] + a.args)
-    raw, app_log = capture(t, a, a.app, launch)
-    if app_log.strip():
-        print("--- app output on target ---\n" + app_log.rstrip() + "\n---")
-    finish(a, a.app, raw, " ".join([a.app] + a.args), t, app_log)
+    launch = " ".join(shlex.quote(x) for x in [f"./{name}"] + a.args)
+    raw, app_log = capture(t, a, name, launch)
+    shown = "\n".join(app_lines(app_log))
+    if shown:
+        print("--- app output on target ---\n" + shown + "\n---", flush=True)
+    finish(a, name, raw, " ".join([name] + a.args), t, app_log)
 
 
 def cmd_scan(a):
     t = Target(a.host, a.port, a.user)
+    t.check()
     raw, _ = capture(t, a, a.name)
     finish(a, a.name, raw, a.name, t)
 
 
 def cmd_analyze(a):
+    if not os.path.isfile(a.raw):
+        die(f"{a.raw} not found")
     with open(a.raw) as f:
         raw = f.read()
     meta, samples = parse(raw.splitlines())
     trace = None
     if a.kev:
         tp, kev = find_traceprinter(), a.kev
+        if not tp:
+            die("traceprinter not found (source ~/qnx800/qnxsdp-env.sh or set TRACEPRINTER)")
+        if not os.path.isfile(kev):
+            die(f"{kev} not found")
         if kev.endswith(".gz"):
             import gzip
             os.makedirs(WORK, exist_ok=True)
@@ -716,7 +804,7 @@ def main(argv=None):
     r = sub.add_parser("run", help="deploy a sample to the target, run it, capture, analyze")
     add_common(r, suppress=True)
     r.add_argument("--keep", action="store_true", help="leave the app running afterwards")
-    r.add_argument("app", help="program in samples/ (built with `build`)")
+    r.add_argument("app", help="program in samples/ (built with `build`), or a path to any QNX binary")
     r.add_argument("args", nargs=argparse.REMAINDER, help="arguments for the program")
     r.set_defaults(fn=cmd_run)
     s = sub.add_parser("scan", help="capture an app that is already running on the target")
@@ -731,7 +819,12 @@ def main(argv=None):
     z.add_argument("--label", help="app label shown in the report (default: --app)")
     z.set_defaults(fn=cmd_analyze)
     a = p.parse_args(argv)
-    a.fn(a)
+    if a.interval <= 0 or a.samples <= 0:
+        p.error("--interval and --samples must be positive")
+    try:
+        a.fn(a)
+    except KeyboardInterrupt:
+        die("interrupted", 130)
 
 
 if __name__ == "__main__":
