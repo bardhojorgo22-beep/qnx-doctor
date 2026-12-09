@@ -97,15 +97,21 @@ explorer.exe "$(wslpath -w report/index.html)"
 ```
 
 This opens the report in your Windows browser (`explorer.exe` prints nothing and returns exit code 1 even when it
-works; that is normal). You should see:
+works; that is normal). The page opens on the newest buggy `deadlock_demo` run, which is the one you just made.
+You should see:
 
+- **A red verdict at the top**: `DEADLOCK: deadlock_demo is frozen for good`, one sentence in plain English, and the
+  known fix as a small diff (shown only; QNX Doctor never edits your code).
 - **Findings**: one CRITICAL finding, `Deadlock: A_client → B_server → C_server → A_client`, with the suggested fix:
   *C_server's MsgSend to A_client is never received, because A_client is itself blocked. ... make that hop
   non-blocking (MsgSendPulse instead of MsgSend).*
 - **Thread states over time**: all three threads go from idle to blocked at about 284 ms and stay blocked (in our run the kernel
   trace shows A blocking at 284.08 ms, B at 284.10 ms and C at 284.13 ms).
   A and B are orange (blocked on REPLY), C is purple (blocked on SEND). A red line marks "deadlock forms".
-- **Wait-for graph**: a closed red triangle A → B → C → A.
+- **Wait-for graph · time-travel replay**: a closed red triangle A → B → C → A. Press **Play**, or drag the slider:
+  the replay is zoomed on the 0.08 ms around the deadlock, and you watch A block on B, then B on C, and the loop
+  turn red at the moment C blocks on A. The lanes under the graph and the dashed line in the timeline show the
+  same moment. All of it comes from the kernel trace.
 - **Delay per thread**: each of the three threads blocked for the rest of the capture.
 
 ## 6. The fix
@@ -137,7 +143,9 @@ threads: 4, wait-for edges: 0, findings: 0
 report data: report/data.js  (raw capture: runs/deadlock_demo_fixed-20261209-025828.jsonl)
 ```
 
-Reload the report page (F5). Findings shows **✓ CLEAN**, the wait-for graph is empty, and the timeline shows the
+In the report, pick **Latest run (report/data.js)** in the **Run** menu (or open `report/index.html#run=latest`):
+the page opens on the buggy deadlock demo by default, and "Latest run" is whatever the last command wrote. The
+verdict turns green (**✓ HEALTHY**), Findings shows **✓ CLEAN**, the wait-for graph is empty, and the timeline shows the
 threads running jobs and going back to idle.
 
 ## 8. Compare before and after

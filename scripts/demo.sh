@@ -58,7 +58,8 @@ done
 
 REPORT=report/index.html
 step "Done. Report: $PWD/$REPORT"
-echo "The page opens on the last run; see 'Before and after the fix' and use the Run menu for the others."
+echo "The page opens on the buggy deadlock_demo run (press Play in the replay); the Run menu has the others,"
+echo "and 'Before and after the fix' compares each demo with its fixed version."
 if [ "$OPEN" = 1 ]; then
     if command -v explorer.exe > /dev/null; then
         explorer.exe "$(wslpath -w "$REPORT")" || true     # explorer.exe returns 1 even on success

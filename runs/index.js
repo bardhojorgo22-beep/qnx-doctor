@@ -175,6 +175,64 @@ window.QNX_DOCTOR_RUNS = [
   }
  },
  {
+  "when": "2026-12-09 19:10",
+  "file": "deadlock_demo-20261209-191000.js",
+  "app": "deadlock_demo",
+  "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796839794,
+  "durationMs": 3496,
+  "method": "kernel trace (tracelogger, 152277 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 1,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [
+   "Deadlock: A_client → B_server → C_server → A_client"
+  ],
+  "longestBlock": {
+   "thread": "A_client",
+   "ms": 3206.7,
+   "state": "reply",
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
+  }
+ },
+ {
+  "when": "2026-12-09 19:28",
+  "file": "deadlock_demo-20261209-192849.js",
+  "app": "deadlock_demo",
+  "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796840924,
+  "durationMs": 3470,
+  "method": "kernel trace (tracelogger, 160401 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 1,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [
+   "Deadlock: A_client → B_server → C_server → A_client"
+  ],
+  "longestBlock": {
+   "thread": "A_client",
+   "ms": 3178.2,
+   "state": "reply",
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
+  }
+ },
+ {
   "when": "2026-12-09 02:35",
   "file": "deadlock_demo_fixed-20261209-023555.js",
   "app": "deadlock_demo_fixed",
@@ -324,6 +382,60 @@ window.QNX_DOCTOR_RUNS = [
   "longestBlock": {
    "thread": "A_client",
    "ms": 0.1,
+   "state": "reply",
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
+  }
+ },
+ {
+  "when": "2026-12-09 19:10",
+  "file": "deadlock_demo_fixed-20261209-191005.js",
+  "app": "deadlock_demo_fixed",
+  "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
+  "fixed": true,
+  "traced": true,
+  "capturedAt": 1796839800,
+  "durationMs": 3477,
+  "method": "kernel trace (tracelogger, 159308 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [],
+  "longestBlock": {
+   "thread": "A_client",
+   "ms": 4.0,
+   "state": "reply",
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
+  }
+ },
+ {
+  "when": "2026-12-09 19:28",
+  "file": "deadlock_demo_fixed-20261209-192854.js",
+  "app": "deadlock_demo_fixed",
+  "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
+  "fixed": true,
+  "traced": true,
+  "capturedAt": 1796840930,
+  "durationMs": 3487,
+  "method": "kernel trace (tracelogger, 157770 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [],
+  "longestBlock": {
+   "thread": "A_client",
+   "ms": 1.5,
    "state": "reply",
    "stillBlockedAtEnd": false,
    "blockedAtStart": false
@@ -541,6 +653,68 @@ window.QNX_DOCTOR_RUNS = [
   }
  },
  {
+  "when": "2026-12-09 19:10",
+  "file": "inversion_demo-20261209-191011.js",
+  "app": "inversion_demo 1500",
+  "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796839807,
+  "durationMs": 3484,
+  "method": "kernel trace (tracelogger, 122920 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [
+   "RESULT inversion_demo: high-priority thread waited 1753.5 ms for the mutex"
+  ],
+  "findings": {
+   "critical": 0,
+   "serious": 1,
+   "warning": 0
+  },
+  "titles": [
+   "Priority inversion: H_control (prio 30) waited 1753 ms on L_logger (prio 10)"
+  ],
+  "longestBlock": {
+   "thread": "H_control",
+   "ms": 1753.5,
+   "state": "mutex",
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
+  }
+ },
+ {
+  "when": "2026-12-09 19:29",
+  "file": "inversion_demo-20261209-192901.js",
+  "app": "inversion_demo 1500",
+  "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796840936,
+  "durationMs": 3474,
+  "method": "kernel trace (tracelogger, 124550 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [
+   "RESULT inversion_demo: high-priority thread waited 1753.8 ms for the mutex"
+  ],
+  "findings": {
+   "critical": 0,
+   "serious": 1,
+   "warning": 0
+  },
+  "titles": [
+   "Priority inversion: H_control (prio 30) waited 1754 ms on L_logger (prio 10)"
+  ],
+  "longestBlock": {
+   "thread": "H_control",
+   "ms": 1753.8,
+   "state": "mutex",
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
+  }
+ },
+ {
   "when": "2026-12-09 02:36",
   "file": "inversion_demo_fixed-20261209-023605.js",
   "app": "inversion_demo_fixed",
@@ -705,6 +879,64 @@ window.QNX_DOCTOR_RUNS = [
   "longestBlock": {
    "thread": "H_control",
    "ms": 252.0,
+   "state": "mutex",
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
+  }
+ },
+ {
+  "when": "2026-12-09 19:10",
+  "file": "inversion_demo_fixed-20261209-191018.js",
+  "app": "inversion_demo_fixed 1500",
+  "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
+  "fixed": true,
+  "traced": true,
+  "capturedAt": 1796839813,
+  "durationMs": 3503,
+  "method": "kernel trace (tracelogger, 117318 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [
+   "RESULT inversion_demo_fixed: high-priority thread waited 252.5 ms for the mutex"
+  ],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [],
+  "longestBlock": {
+   "thread": "H_control",
+   "ms": 252.5,
+   "state": "mutex",
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
+  }
+ },
+ {
+  "when": "2026-12-09 19:29",
+  "file": "inversion_demo_fixed-20261209-192907.js",
+  "app": "inversion_demo_fixed 1500",
+  "demo": "inversion_demo",
+  "args": "1500",
+  "scan": false,
+  "fixed": true,
+  "traced": true,
+  "capturedAt": 1796840942,
+  "durationMs": 3492,
+  "method": "kernel trace (tracelogger, 119700 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [
+   "RESULT inversion_demo_fixed: high-priority thread waited 252.2 ms for the mutex"
+  ],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [],
+  "longestBlock": {
+   "thread": "H_control",
+   "ms": 252.1,
    "state": "mutex",
    "stillBlockedAtEnd": false,
    "blockedAtStart": false

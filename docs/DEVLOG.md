@@ -629,3 +629,88 @@ $ ssh qnx 'sudo -n pidin -p 32773 -F "%a %N"'
 devb-eide is the disk/filesystem driver, so the 71.3 ms is A waiting for a write to finish. That is normal, not
 a wait on another demo thread. (Without sudo, `pidin -p` fails with "introspection_get_proc_info() failed:
 Operation not permitted".)
+
+## 2026-12-09 - Judge pass 1: verdict banner, default run, time-travel replay
+
+Branch `working-v1` (origin) keeps the last known-good state. Rule for this pass: `scripts/demo.sh` and the tests
+must both pass before every push.
+
+**Verdict banner and default run** (`report/index.html`, `report/fixes.js`)
+- With no `#run=` in the URL the page now opens on the newest kernel-traced run of the *buggy* `deadlock_demo`.
+  `#run=latest` (or "Latest run" in the menu) still shows `report/data.js`; `qnx_doctor.py` now prints that hint,
+  and TUTORIAL step 7 says so (it used to say "reload", which would now show the buggy run).
+- A big verdict at the top: red DEADLOCK, orange PRIORITY INVERSION, green HEALTHY, one plain-English sentence built
+  from the run's own findings, and for the bundled demos the known fix as a small diff (display only).
+- `report/fixes.js` quotes `diff -u samples/X.c samples/X_fixed.c`. A test checks every `-` line is in the buggy
+  sample and not the fixed one, and every `+` line is in the fixed one, so the diff cannot drift from the code.
+
+**Time-travel replay** (wait-for graph card): play/pause, a slider, a zoom toggle, lanes under the graph, and a
+dashed cursor in "Thread states over time" at the same moment. Only real data is used: *who* waits on whom comes
+from the procfs scans (`waitFor`), *when* comes from the timeline (the kernel trace in traced runs). An edge is live
+while its thread is in the matching blocked state (SEND/REPLY/MUTEX; JOIN = not running/ready), taking that thread's
+longest such interval. The cycle turns red when its last edge starts. Earlier short REPLY blocks of A_client (before
+289.7 ms in the 19:10 run) get no edge: the scans do not say whom they were on (most likely stdout), so none is drawn.
+The deadlock forms within 0.02 ms of a 3.5 s capture, so when the graph forms within <1% of the capture the replay
+opens zoomed on that moment (button toggles the whole capture). Rendering only changes attributes per animation
+frame (requestAnimationFrame); no redraw.
+
+Data check on the default run (python mirror of the page's rule, `scripts/report_media.py times`):
+```
+$ python3 scripts/report_media.py times
+default run: deadlock_demo-20261209-191000.js
+  p946209t1 -> p946210t1 REPLY cycle=True blocked 289.704 .. 3496.39
+  p946210t1 -> p946211t1 REPLY cycle=True blocked 289.706 .. 3496.39
+  p946211t1 -> p946209t1 SEND cycle=True blocked 289.723 .. 3496.39
+cycle closes at 289.723
+```
+This matches the finding text from the analysis ("Kernel trace: C_server was the last to block, at 289.7 ms").
+
+**Headless browser.** No Chromium in WSL, and pip is missing (no sudo; bootstrapping pip was refused by the
+permission system, so nothing was installed). The Windows Microsoft Edge that is already installed runs headless
+from WSL (`msedge.exe --headless=new --dump-dom / --screenshot`, page at `file://wsl.localhost/...`).
+`scripts/report_media.py` wraps it (stdlib only, incl. its own PNG decoder and GIF encoder) and
+`tests/test_report.py` uses it; the browser tests skip when no browser is found. DOM dump at three moments:
+```
+t=289.69   edges on: none                  caption: No thread of the cycle is blocked yet.
+t=289.705  A->B on, grey                   caption: 289.7040 ms: A_client blocks (REPLY) waiting on B_server
+t=289.71   A->B, B->C on, grey             caption: 289.7060 ms: B_server blocks (REPLY) waiting on C_server
+t=289.724  A->B, B->C, C->A on, all red    caption: 289.7230 ms: the loop closes: DEADLOCK. ...
+t=1000     all three on, red
+```
+`tests/test_report.py` asserts this for every edge 0.5 us before and after its start, that autoplay moves time
+forward, that `#run=latest` still shows `data.js`, and that every one of the saved runs renders a verdict and a
+replay. A GIF frame was decoded back with an independent decoder to check the encoder (pixel count 760000/760000,
+image correct).
+
+Fixes found by looking at screenshots: node state labels overlapped the next node in the left column (row spacing
+77 -> 96 px); `inversion_demo` opened zoomed on 0-124 ms and hid the 1.75 s inversion (zoom-first only below 1%
+of the capture now); at the end of that capture the app has exited, so the replay starts just after the last wait
+began instead of on an empty graph.
+
+Gate before pushing (QEMU target up):
+```
+$ time scripts/demo.sh --no-open                       exit=0, real 0m24.7s
+=== Running deadlock_demo (buggy) with a kernel trace
+kernel trace: 160401 thread events, saved runs/deadlock_demo-20261209-192849.kev.gz
+  [critical] Deadlock: A_client → B_server → C_server → A_client
+=== Running deadlock_demo_fixed (fixed) with a kernel trace
+  no deadlock or priority inversion found
+=== Running inversion_demo 1500 (buggy) with a kernel trace
+RESULT inversion_demo: high-priority thread waited 1753.8 ms for the mutex
+  [serious] Priority inversion: H_control (prio 30) waited 1754 ms on L_logger (prio 10)
+=== Running inversion_demo_fixed 1500 (fixed) with a kernel trace
+RESULT inversion_demo_fixed: high-priority thread waited 252.2 ms for the mutex
+  no deadlock or priority inversion found
+view it: report/index.html#run=latest  (or pick 'Latest run' in the page's Run menu)
+
+$ python3 scripts/report_media.py times
+default run: deadlock_demo-20261209-192849.js
+  ... blocked 291.826 / 291.828 / 291.845 (SEND, last) ... cycle closes at 291.845
+$ source ~/qnx800/qnxsdp-env.sh; python3 -m unittest discover -s tests
+Ran 38 tests in 41.429s
+OK
+```
+(The traceprinter-based tests need the SDP environment sourced, as before; without it they fail with exit 127.)
+The 19:10 runs in `runs/` were made by an earlier `demo.sh` run today that had not been committed yet; they are
+committed with this pass. `docs/HOW_WE_USE_QNX.md` cites `host/qnx_doctor.py:235, 241-250, 702-703`; all new
+host code is below those lines and they were rechecked unchanged.

@@ -78,6 +78,28 @@
   .demo:first-of-type { border-top:0; margin-top:10px; padding-top:0; }
   .headline { font-size:14px; margin:0 0 6px; }
   @media (max-width: 640px) { .ba { grid-template-columns: 1fr; } }
+  /* verdict banner */
+  .verdict { margin:16px 0; padding:18px 20px; border-radius:12px; background:var(--crit); color:#fff; }
+  .verdict.serious { background:#b9461a; } .verdict.ok { background:var(--good); }
+  .verdict .v-title { font-size:28px; font-weight:750; letter-spacing:.01em; line-height:1.15; }
+  .verdict .v-text { font-size:16px; margin-top:6px; line-height:1.4; max-width:860px; }
+  .verdict .v-fix { margin-top:14px; font-size:13px; }
+  .verdict .v-fix b { font-weight:600; }
+  .verdict .v-fix .muted { opacity:.85; font-size:12px; }
+  pre.diff { margin:8px 0 0; padding:8px 0; border-radius:8px; background:var(--surface); color:var(--ink); font:12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; overflow-x:auto; }
+  pre.diff span { display:block; padding:0 12px; white-space:pre; }
+  pre.diff .add { background:rgba(31,157,85,.18); } pre.diff .del { background:rgba(220,60,61,.16); }
+  pre.diff .hunk { color:var(--ink2); }
+  /* time-travel replay */
+  .replay-bar { display:flex; gap:10px; align-items:center; margin:12px 0 6px; flex-wrap:wrap; }
+  .replay-bar input[type=range] { flex:1 1 320px; accent-color: var(--crit); }
+  #playBtn { min-width:84px; font-weight:600; }
+  .tread { font-variant-numeric: tabular-nums; font-size:13px; min-width:150px; text-align:right; }
+  .caption { font-size:13px; min-height:20px; margin:2px 0 4px; }
+  .caption.crit { color:var(--crit); font-weight:600; }
+  .redge { transition: opacity .15s linear; }
+  .redge line { transition: stroke .2s, stroke-width .2s; }
+  .rnode circle { transition: stroke .15s; }
 </style>
 </head>
 <body>
@@ -98,6 +120,12 @@
 
   <div class="banner" id="sampleBanner" hidden>Sample data. This page is showing made-up numbers so the layout can be reviewed. Real runs replace <code>data.js</code> with measurements from a QNX target.</div>
   <div class="banner" id="loadBanner" hidden></div>
+
+  <section class="verdict" id="verdict" hidden aria-live="polite">
+    <div class="v-title" id="vTitle"></div>
+    <div class="v-text" id="vText"></div>
+    <div class="v-fix" id="vFix"></div>
+  </section>
 
   <div class="kpis" id="kpis"></div>
 
@@ -124,10 +152,19 @@
     <div id="dlTable" class="hidden"></div>
   </section>
 
-  <section class="card">
-    <h2>Wait-for graph</h2>
-    <div class="sub">An arrow means "is blocked waiting on". A closed loop is a deadlock. Cycle edges are drawn thick.</div>
+  <section class="card" id="replayCard">
+    <h2>Wait-for graph · time-travel replay</h2>
+    <div class="sub">An arrow means "is blocked waiting on". A closed loop is a deadlock. Press play or drag the slider to watch the graph form over time: an arrow appears when its thread blocks, and the loop turns red at the moment it closes. Node rings show each thread's state at that moment.</div>
+    <div class="replay-bar">
+      <button id="playBtn" type="button" aria-label="Play">▶ Play</button>
+      <input id="scrub" type="range" min="0" max="10000" step="1" value="10000" aria-label="Replay time">
+      <span class="tread" id="tRead"></span>
+      <button id="zoomBtn" type="button" aria-pressed="true">Zoom: deadlock moment</button>
+    </div>
+    <div class="caption" id="caption"></div>
     <div id="graph"></div>
+    <div id="rlanes"></div>
+    <div class="sub" id="replayNote"></div>
     <button id="gTableBtn" type="button" aria-pressed="false">Table view</button>
     <div id="gTable" class="hidden"></div>
   </section>
@@ -142,6 +179,7 @@
 </div>
 <script src="data.js"></script>
 <script src="../runs/index.js" onerror="window.QNX_DOCTOR_RUNS = window.QNX_DOCTOR_RUNS || []"></script>
+<script src="fixes.js" onerror="window.QNX_DOCTOR_FIXES = {}"></script>
 <script>
 (function () {
   var NS = "http://www.w3.org/2000/svg";
@@ -155,6 +193,9 @@
   ];
   var BLOCKED = ["send", "reply", "mutex"];
   var VIEW_BA = /view=ba/.test(location.hash);     // comparison-only page
+  var VIEW_REPLAY = /view=replay/.test(location.hash);   // replay-only page (also used for the README images)
+  var THEME = /theme=(light|dark)/.exec(location.hash);
+  if (THEME) document.documentElement.setAttribute("data-theme", THEME[1]);
   var byKey = {}; STATES.forEach(function (s) { byKey[s.k] = s; });
 
   function el(name, attrs, parent) {
@@ -220,7 +261,10 @@
   }
 
   // ------------------------------------------------------------------ one run
+  var replayStop = null;                    // stops the running replay animation when another run loads
   function render(D) {
+    if (replayStop) replayStop();
+    var tlMark = null;                      // replay cursor on the thread-state timeline
     var names = {}; D.threads.forEach(function (t) { names[t.id] = t.name; });
     var state = function (k) { return byKey[k] || byKey.idle; };
     if (!VIEW_BA) {
@@ -273,6 +317,8 @@
       h("p", "Suggested fix: " + f.fix, box, "fix");
     });
 
+    verdict(D);
+
     // timeline
     var used = {};
     Object.keys(D.timeline).forEach(function (id) { D.timeline[id].forEach(function (s) { used[state(s[2]).k] = 1; }); });
@@ -322,6 +368,11 @@
         el("line", { x1: X(a.t), x2: X(a.t), y1: T - 4, y2: T + rows.length * rowH, stroke: "var(--crit)", "stroke-width": 2 }, svg);
         el("text", { x: X(a.t) + 4, y: T - 8, "class": "strong halo" }, svg).textContent = a.label + " (" + fmt(a.t) + " ms)";
       });
+      // replay cursor: the zoom window as a band, the current moment as a line
+      var band = el("rect", { x: L, y: T - 4, width: 0, height: rows.length * rowH + 4, fill: "var(--ink)", opacity: 0.07 }, svg);
+      var cur = el("line", { x1: L, x2: L, y1: T - 4, y2: T + rows.length * rowH, stroke: "var(--ink)", "stroke-width": 1.5,
+        "stroke-dasharray": "4 3", "pointer-events": "none" }, svg);
+      tlMark = { X: X, band: band, line: cur };
       clear("timeline").appendChild(svg);
       var out = [];
       rows.forEach(function (th) {
@@ -375,7 +426,7 @@
 
     // wait-for graph
     (function () {
-      var W = 900, Hh = 330, cx = W / 2, cy = 165;
+      var W = 900, Hh = 400, cx = W / 2, cy = 165;
       var svg = el("svg", { viewBox: "0 0 " + W + " " + Hh, role: "img", "aria-label": "Wait-for graph" }, null);
       var defs = el("defs", {}, svg);
       function marker(id, color) {
@@ -396,7 +447,7 @@
       others.sort(function (a, b) { return (linked[b.id] || 0) - (linked[a.id] || 0); });
       others.forEach(function (t, i) {
         var col = Math.floor(i / 4), row = i % 4;
-        pos[t.id] = cyc.length ? { x: 80 + col * 130, y: 50 + row * 77 } : { x: 120 + (i % 5) * 170, y: 80 + Math.floor(i / 5) * 120 };
+        pos[t.id] = cyc.length ? { x: 80 + col * 130, y: 50 + row * 96 } : { x: 120 + (i % 5) * 170, y: 80 + Math.floor(i / 5) * 120 };
       });
       if (!cyc.length && others.length) {   // no cycle: lay out edges left to right where possible
         var depth = {}, changed = true, guard = 0;
@@ -408,38 +459,261 @@
         var perCol = {};
         others.forEach(function (t) {
           var c = depth[t.id] || 0, r = perCol[c] = (perCol[c] || 0) + 1;
-          pos[t.id] = { x: 120 + c * 220, y: 50 + (r - 1) * 77 };
+          pos[t.id] = { x: 120 + c * 220, y: 50 + (r - 1) * 96 };
         });
       }
-      var NR = 34;
+      var NR = 34, maxT = D.meta.durationMs || 1;
+
+      // ---- replay timing. Who waits on whom comes from the procfs scans (D.waitFor); WHEN comes from the
+      // timeline (the kernel trace in traced runs): an edge is live while its thread is in the matching blocked
+      // state, taking the longest such interval of that thread. Nothing here is interpolated or invented.
+      var KIND_STATE = { SEND: "send", REPLY: "reply", MUTEX: "mutex" };
+      function spanOf(e) {
+        var want = KIND_STATE[e.kind], best = null;
+        (D.timeline[e.from] || []).forEach(function (s) {
+          var ok = want ? s[2] === want : (s[2] !== "run" && s[2] !== "ready");
+          if (ok && s[1] > s[0] && (!best || s[1] - s[0] > best[1] - best[0])) best = s;
+        });
+        return best;
+      }
+      var RE = [];                         // replay edges
       D.waitFor.forEach(function (e) {
         var a = pos[e.from], b = pos[e.to]; if (!a || !b) return;
+        var sp = spanOf(e);
         var dx = b.x - a.x, dy = b.y - a.y, d = Math.sqrt(dx * dx + dy * dy) || 1;
         var ux = dx / d, uy = dy / d;
         var x1 = a.x + ux * NR, y1 = a.y + uy * NR, x2 = b.x - ux * (NR + 4), y2 = b.y - uy * (NR + 4);
-        el("line", { x1: x1, y1: y1, x2: x2, y2: y2, stroke: e.cycle ? "var(--crit)" : "var(--ink2)",
-          "stroke-width": e.cycle ? 3 : 1.5, "marker-end": "url(#" + (e.cycle ? "arrCrit" : "arrNorm") + ")" }, svg);
-        el("text", { x: (x1 + x2) / 2 - uy * 12, y: (y1 + y2) / 2 + ux * 12 + 4, "text-anchor": "middle", "class": "halo" }, svg).textContent = e.kind;
+        var g = el("g", { "class": "redge", "data-from": e.from, "data-to": e.to, "data-cycle": e.cycle ? 1 : 0 }, svg);
+        var ln = el("line", { x1: x1, y1: y1, x2: x2, y2: y2, stroke: "var(--ink2)", "stroke-width": 2,
+          "marker-end": "url(#arrNorm)" }, g);
+        el("text", { x: (x1 + x2) / 2 - uy * 12, y: (y1 + y2) / 2 + ux * 12 + 4, "text-anchor": "middle", "class": "halo" }, g).textContent = e.kind;
+        RE.push({ e: e, g: g, line: ln, timed: !!sp, t0: sp ? sp[0] : 0,
+                  t1: sp && sp[1] < maxT - 1 ? sp[1] : Infinity, on: null, red: null });
       });
+      var cycE = RE.filter(function (r) { return r.e.cycle; });
+      var tClose = cycE.length ? Math.max.apply(null, cycE.map(function (r) { return r.t0; })) : Infinity;
+
+      var NODES = {};
       D.threads.forEach(function (t) {
         var p = pos[t.id]; if (!p) return;
-        var g = el("g", { tabindex: 0, "class": "seg", "aria-label": t.name + " priority " + t.prio }, svg);
-        el("circle", { cx: p.x, cy: p.y, r: NR, fill: "var(--surface)", stroke: inCycle[t.id] ? "var(--crit)" : "var(--axis)", "stroke-width": 2 }, g);
+        var g = el("g", { tabindex: 0, "class": "seg rnode", "data-id": t.id, "aria-label": t.name + " priority " + t.prio }, svg);
+        var c = el("circle", { cx: p.x, cy: p.y, r: NR, fill: "var(--surface)", stroke: inCycle[t.id] ? "var(--crit)" : "var(--axis)", "stroke-width": 3 }, g);
         el("text", { x: p.x, y: p.y + 1, "text-anchor": "middle", "class": "strong", "font-size": 11 }, g).textContent =
           t.name.length > 13 ? t.name.slice(0, 12) + "…" : t.name;
         el("text", { x: p.x, y: p.y + 14, "text-anchor": "middle", "font-size": 9 }, g).textContent = "prio " + t.prio;
+        var st = el("text", { x: p.x, y: p.y + NR + 13, "text-anchor": "middle", "font-size": 10, "class": "halo" }, g);
         var out = D.waitFor.filter(function (e) { return e.from === t.id; })
           .map(function (e) { return "waits (" + e.kind + ") on " + (names[e.to] || e.to); });
         tipOn(g, [t.name, "priority " + t.prio, inCycle[t.id] ? "part of a deadlock cycle" : "not in a cycle"].concat(out));
+        NODES[t.id] = { c: c, st: st, segs: D.timeline[t.id] || [], k: null };
       });
       var maxY = 0; Object.keys(pos).forEach(function (id) { maxY = Math.max(maxY, pos[id].y); });
-      svg.setAttribute("viewBox", "0 0 " + W + " " + Math.min(Hh, Math.max(120, maxY + NR + 16)));
+      svg.setAttribute("viewBox", "0 0 " + W + " " + Math.min(Hh + 20, Math.max(120, maxY + NR + 22)));
       if (!D.waitFor.length) el("text", { x: W / 2, y: 20, "text-anchor": "middle" }, svg).textContent =
         "No thread was blocked on another thread of this app at the end of the capture.";
       clear("graph").appendChild(svg);
-      table(clear("gTable"), ["Waiting thread", "Waiting on", "Kind", "In deadlock cycle"],
-        D.waitFor.map(function (e) { return [names[e.from] || e.from, names[e.to] || e.to, e.kind, e.cycle ? "yes" : "no"]; }));
+      table(clear("gTable"), ["Waiting thread", "Waiting on", "Kind", "In deadlock cycle", "Blocked from (ms)"],
+        RE.map(function (r) { return [names[r.e.from] || r.e.from, names[r.e.to] || r.e.to, r.e.kind, r.e.cycle ? "yes" : "no",
+          r.timed ? r.t0.toFixed(3) : "?"]; }));
+      setupReplay(D, RE, tClose, NODES, tlMark);
     })();
+  }
+
+  // ------------------------------------------------------------------ verdict banner
+  function verdict(D) {
+    var box = document.getElementById("verdict"), title = document.getElementById("vTitle");
+    var text = document.getElementById("vText"), fixBox = clear("vFix");
+    box.hidden = VIEW_BA || VIEW_REPLAY;
+    var f = D.findings[0], app = (D.meta.app || "").split(" ")[0], fixed = /_fixed$/.test(app);
+    var dl = D.findings.filter(function (x) { return /^Deadlock/.test(x.title); })[0];
+    var inv = D.findings.filter(function (x) { return /^Priority inversion/.test(x.title); })[0];
+    function list(a) { return a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]; }
+    if (!f) {
+      box.className = "verdict ok";
+      title.textContent = "✓ HEALTHY: no deadlock or priority inversion";
+      text.textContent = "In this " + fmt(D.meta.durationMs) + " ms capture of " + D.meta.app +
+        " no group of threads waited on each other in a loop, and no lock holder ran below the priority of a thread waiting for it.";
+      return;
+    }
+    box.className = "verdict" + (f.severity === "critical" ? "" : " serious");
+    var m;
+    if (dl) {
+      var who = dl.title.replace(/^Deadlock:\s*/, "").split(" → ");
+      if (who.length > 1 && who[0] === who[who.length - 1]) who.pop();
+      var close = D.annotations.filter(function (a) { return a.type === "point"; })[0];
+      title.textContent = "■ DEADLOCK: " + app + " is frozen for good";
+      text.textContent = list(who) + " are each waiting for the next one to answer, in a circle, so none of them can ever run again" +
+        (close ? " (the circle closed about " + fmt(close.t) + " ms into the capture)." : ".");
+    } else if (inv && (m = /^Priority inversion: (\S+) \(prio (\d+)\) waited (\d+) ms on (\S+) \(prio (\d+)\)/.exec(inv.title))) {
+      title.textContent = "▲ PRIORITY INVERSION in " + app;
+      text.textContent = m[1] + " (priority " + m[2] + ") was stuck for " + fmt(+m[3]) + " ms waiting for a lock held by " + m[4] +
+        " (priority " + m[5] + "), which was not boosted, so lower-priority work ran first.";
+    } else {
+      title.textContent = (f.severity === "critical" ? "■ " : "▲ ") + f.severity.toUpperCase() + ": " + f.title;
+      text.textContent = f.detail.split(". ")[0].replace(/\.$/, "") + ".";
+    }
+    var known = !fixed && (window.QNX_DOCTOR_FIXES || {})[app];
+    if (known) {
+      var p = h("div", null, fixBox);
+      h("b", "Known fix: ", p); p.appendChild(document.createTextNode(known.summary + " "));
+      h("span", "(" + known.file + " → " + app + "_fixed.c; shown only, QNX Doctor never edits your code)", p, "muted");
+      var pre = h("pre", null, fixBox, "diff");
+      known.diff.forEach(function (line) {
+        h("span", line, pre, line[0] === "+" ? "add" : line[0] === "-" ? "del" : line[0] === "@" ? "hunk" : null);
+      });
+    } else if (f.fix) {
+      var q = h("div", null, fixBox); h("b", "Suggested fix: ", q); q.appendChild(document.createTextNode(f.fix));
+    }
+  }
+
+  // ------------------------------------------------------------------ time-travel replay
+  var SHORT = { run: "running", ready: "ready", send: "SEND-blocked", reply: "REPLY-blocked", mutex: "mutex-blocked", idle: "idle / other" };
+  function segAt(segs, t) {                 // the timeline segment that covers time t (binary search)
+    var lo = 0, hi = segs.length - 1, ans = -1;
+    while (lo <= hi) { var mid = (lo + hi) >> 1; if (segs[mid][0] <= t) { ans = mid; lo = mid + 1; } else hi = mid - 1; }
+    return ans >= 0 && t <= segs[ans][1] ? segs[ans] : null;
+  }
+  function setupReplay(D, RE, tClose, NODES, tlMark) {
+    var maxT = D.meta.durationMs || 1, names = {};
+    D.threads.forEach(function (t) { names[t.id] = t.name; });
+    var traced = /^kernel trace/.test(D.meta.method || "");
+    // events: an edge appears, the cycle closes, an edge goes away
+    var EV = [];
+    RE.forEach(function (r) {
+      if (!r.timed) return;
+      EV.push({ t: r.t0, text: names[r.e.from] + " blocks (" + r.e.kind + ") waiting on " + names[r.e.to], crit: false });
+      if (r.t1 !== Infinity) EV.push({ t: r.t1, text: names[r.e.from] + " stops waiting on " + names[r.e.to], crit: false });
+    });
+    if (tClose !== Infinity) EV.push({ t: tClose + 1e-9, crit: true,
+      text: "the loop closes: DEADLOCK. None of these threads can run again." });
+    EV.sort(function (a, b) { return a.t - b.t; });
+
+    // zoom window around the moments the graph changes, when they are bunched up in a small part of the capture
+    var starts = RE.filter(function (r) { return r.timed; }).map(function (r) { return r.t0; });
+    var zoom = null;
+    if (starts.length) {
+      var lo = Math.min.apply(null, starts), hi = Math.max.apply(null, starts), pad = Math.max((hi - lo) * 0.6, 0.03);
+      var z0 = Math.max(0, lo - pad), z1 = Math.min(maxT, hi + pad);
+      if (z1 - z0 < maxT * 0.2) zoom = [z0, z1];
+    }
+    var playBtn = document.getElementById("playBtn"), scrub = document.getElementById("scrub");
+    var tRead = document.getElementById("tRead"), zoomBtn = document.getElementById("zoomBtn"), cap = document.getElementById("caption");
+    var win, t = 0, playing = false, raf = 0, last = 0, PLAY_MS = 8000;
+    var lanes = null;
+    document.getElementById("replayNote").textContent = (traced
+      ? "Timing from the kernel trace (tracelogger, " + (D.meta.method.match(/[\d,]+ thread events/) || ["thread events"])[0] + "); "
+      : "Timing from procfs samples (no kernel trace for this run, so it is coarse); ") +
+      "who waits on whom from the procfs scans. The lanes under the graph show the same moment as the dashed line in “Thread states over time”.";
+
+    function digits(span) { return Math.max(0, Math.min(4, Math.ceil(-Math.log10(span)) + 2)); }
+    function drawLanes() {
+      var L = 120, R = 16, T = 8, rowH = 22, bar = 14, Wd = 900;
+      var rows = D.threads.slice().sort(function (a, b) { return b.prio - a.prio || (a.name < b.name ? -1 : 1); });
+      var Hh = T + rows.length * rowH + 30, span = win[1] - win[0];
+      var svg = el("svg", { viewBox: "0 0 " + Wd + " " + Hh, role: "img", "aria-label": "Thread states in the replay window" }, null);
+      function X(v) { return L + (v - win[0]) / span * (Wd - L - R); }
+      var g = el("g", { "class": "grid" }, svg), step = niceStep(span, 6), dg = digits(step);
+      for (var v = Math.ceil(win[0] / step) * step; v <= win[1] + 1e-12; v += step) {
+        el("line", { x1: X(v), x2: X(v), y1: T, y2: T + rows.length * rowH }, g);
+        el("text", { x: X(v), y: T + rows.length * rowH + 14, "text-anchor": "middle" }, svg).textContent = v.toFixed(dg);
+      }
+      el("text", { x: Wd - R, y: Hh - 2, "text-anchor": "end" }, svg).textContent = "time (ms)";
+      rows.forEach(function (th, i) {
+        var y = T + i * rowH;
+        el("text", { x: L - 8, y: y + rowH / 2 + 4, "text-anchor": "end", "class": "strong" }, svg).textContent =
+          th.name.length > 18 ? th.name.slice(0, 17) + "…" : th.name;
+        (D.timeline[th.id] || []).forEach(function (s) {
+          if (s[1] < win[0] || s[0] > win[1]) return;
+          var a = Math.max(s[0], win[0]), b = Math.min(s[1], win[1]), st = byKey[s[2]] || byKey.idle;
+          el("rect", { x: X(a), y: y + (rowH - bar) / 2, width: Math.max(0.8, X(b) - X(a)), height: bar, fill: "var(" + st.css + ")" }, svg);
+        });
+      });
+      EV.forEach(function (ev) {
+        if (ev.t < win[0] || ev.t > win[1]) return;
+        el("line", { x1: X(ev.t), x2: X(ev.t), y1: T - 2, y2: T + rows.length * rowH, stroke: ev.crit ? "var(--crit)" : "var(--ink2)",
+          "stroke-width": ev.crit ? 2 : 1, "stroke-dasharray": ev.crit ? null : "2 3", opacity: ev.crit ? 0.9 : 0.6 }, svg);
+      });
+      var cur = el("line", { x1: L, x2: L, y1: T - 4, y2: T + rows.length * rowH + 2, stroke: "var(--ink)", "stroke-width": 2 }, svg);
+      clear("rlanes").appendChild(svg);
+      lanes = { X: X, cur: cur };
+      if (tlMark) {
+        var a = tlMark.X(win[0]), b = tlMark.X(win[1]);
+        tlMark.band.setAttribute("x", a); tlMark.band.setAttribute("width", zoom && win === zoom ? Math.max(2, b - a) : 0);
+      }
+    }
+    function setWin(w) {
+      win = w;
+      zoomBtn.hidden = !zoom;
+      zoomBtn.setAttribute("aria-pressed", String(win === zoom));
+      zoomBtn.textContent = win === zoom ? "Show whole capture" : "Zoom: " + (tClose !== Infinity ? "deadlock moment" : "when the graph forms");
+      drawLanes();
+    }
+    function show(tt) {
+      t = Math.max(win[0], Math.min(win[1], tt));
+      var span = win[1] - win[0];
+      scrub.value = String(Math.round((t - win[0]) / span * 10000));
+      tRead.textContent = "t = " + t.toFixed(digits(span)) + " ms";
+      var closed = t >= tClose;
+      RE.forEach(function (r) {
+        var on = !r.timed || (t >= r.t0 && t < r.t1), red = on && r.e.cycle && closed;
+        if (on !== r.on) { r.g.style.opacity = on ? 1 : 0; r.g.setAttribute("data-on", on ? 1 : 0); r.on = on; }
+        if (red !== r.red) {
+          r.line.setAttribute("stroke", red ? "var(--crit)" : "var(--ink2)");
+          r.line.setAttribute("stroke-width", red ? 3.5 : 2);
+          r.line.setAttribute("marker-end", "url(#" + (red ? "arrCrit" : "arrNorm") + ")");
+          r.g.setAttribute("data-red", red ? 1 : 0); r.red = red;
+        }
+      });
+      Object.keys(NODES).forEach(function (id) {
+        var n = NODES[id], s = segAt(n.segs, t), k = s ? s[2] : "idle";
+        var inC = RE.some(function (r) { return r.e.cycle && (r.e.from === id || r.e.to === id); });
+        var key = k + (closed && inC ? "!" : "");
+        if (key === n.k) return;
+        n.k = key;
+        n.c.setAttribute("stroke", closed && inC ? "var(--crit)" : "var(" + (byKey[k] || byKey.idle).css + ")");
+        n.st.textContent = s ? SHORT[k] || k : "";
+      });
+      var evNow = null;
+      for (var i = 0; i < EV.length; i++) if (EV[i].t <= t + 1e-9) evNow = EV[i];
+      cap.textContent = evNow ? evNow.t.toFixed(Math.max(3, digits(span))) + " ms: " + evNow.text
+                              : (EV.length ? "No thread of the cycle is blocked yet." : "No wait-for edges in this run.");
+      cap.className = "caption" + (evNow && evNow.crit ? " crit" : "");
+      if (lanes) { var x = lanes.X(t); lanes.cur.setAttribute("x1", x); lanes.cur.setAttribute("x2", x); }
+      if (tlMark) { var xm = tlMark.X(t); tlMark.line.setAttribute("x1", xm); tlMark.line.setAttribute("x2", xm); }
+    }
+    function frame(now) {
+      var dt = now - last; last = now;
+      var span = win[1] - win[0], nt = t + span * dt / PLAY_MS;
+      if (nt >= win[1]) { show(win[1]); pause(); return; }
+      show(nt);
+      raf = requestAnimationFrame(frame);
+    }
+    function play() {
+      if (t >= win[1] - (win[1] - win[0]) * 1e-4) show(win[0]);   // at the end: start over
+      playing = true; playBtn.textContent = "❚❚ Pause"; playBtn.setAttribute("aria-label", "Pause");
+      last = performance.now(); raf = requestAnimationFrame(frame);
+    }
+    function pause() {
+      playing = false; cancelAnimationFrame(raf);
+      playBtn.textContent = "▶ Play"; playBtn.setAttribute("aria-label", "Play");
+    }
+    replayStop = pause;
+    playBtn.onclick = function () { if (playing) pause(); else play(); };
+    scrub.oninput = function () { if (playing) pause(); show(win[0] + (+scrub.value / 10000) * (win[1] - win[0])); };
+    zoomBtn.onclick = function () { var keep = t; setWin(win === zoom ? [0, maxT] : zoom); show(keep); };
+    window.QNX_DOCTOR_REPLAY = { show: function (v) { show(v); return t; }, play: play, pause: pause,
+      window: function () { return win.slice(); }, closeAt: tClose };
+
+    // start: a moment from the URL (#...&t=MS), else the end of the window (the final graph)
+    var m = /[#&]t=([0-9.]+)/.exec(location.hash), t0 = m ? parseFloat(m[1]) : null;
+    // open zoomed only when the graph forms in under 1% of the capture (a deadlock closing in microseconds)
+    var zoomFirst = zoom && (t0 != null ? t0 >= zoom[0] && t0 <= zoom[1] : zoom[1] - zoom[0] < maxT * 0.01);
+    setWin(zoomFirst ? zoom : [0, maxT]);
+    // default moment: the final graph when zoomed on a deadlock; otherwise just after the last wait began,
+    // when the most waits are live (by the end of a capture the app may have exited and shed its waits)
+    var lastStart = starts.length ? Math.max.apply(null, starts) : null;
+    show(t0 != null ? t0 : zoomFirst || lastStart == null ? win[1] : Math.min(win[1], lastStart + (win[1] - win[0]) * 0.002));
+    if (/[#&]play\b/.test(location.hash)) play();
   }
 
   // ------------------------------------------------------------------ run selector
@@ -458,6 +732,7 @@
   var banner = document.getElementById("loadBanner");
   function load(file) {
     banner.hidden = true;
+    document.body.setAttribute("data-run", file || "latest");
     if (!file) { render(window.QNX_DOCTOR_LATEST); return; }
     var s = document.createElement("script");
     s.src = "../runs/" + file;
@@ -466,7 +741,7 @@
     document.body.appendChild(s);
   }
   sel.addEventListener("change", function () {
-    location.hash = sel.value ? "run=" + sel.value : "";
+    location.hash = "run=" + (sel.value || "latest");
     load(sel.value);
   });
 
@@ -547,6 +822,12 @@
     document.documentElement.setAttribute("data-theme", dark ? "light" : "dark");
   });
 
+  if (VIEW_REPLAY) {                          // replay only: hide everything but the header and the replay
+    ["kpis"].concat([].slice.call(document.querySelectorAll(".card"))).forEach(function (n) {
+      if (typeof n === "string") n = document.getElementById(n);
+      if (n.id !== "replayCard") n.classList.add("hidden");
+    });
+  }
   if (VIEW_BA) {                              // comparison only: hide the single-run sections
     ["kpis"].concat([].slice.call(document.querySelectorAll(".card"))).forEach(function (n) {
       if (typeof n === "string") n = document.getElementById(n);
@@ -556,11 +837,20 @@
     document.querySelector(".controls").classList.add("hidden");
   }
   window.QNX_DOCTOR_LATEST = window.QNX_DOCTOR_DATA;
-  var m = /run=([^&]+)/.exec(location.hash);
-  if (m && RUNS.some(function (e) { return e.file === decodeURIComponent(m[1]); })) {
-    sel.value = decodeURIComponent(m[1]); load(sel.value);
+  // start on: #run=FILE, #run=latest (report/data.js, what the last qnx_doctor.py command wrote), or by default
+  // the newest saved run of the buggy deadlock demo (kernel-traced first), the clearest first look for a reviewer
+  var m = /run=([^&]+)/.exec(location.hash), want = m ? decodeURIComponent(m[1]) : null;
+  var demoRun = null;
+  RUNS.forEach(function (e) {
+    if (e.demo !== "deadlock_demo" || e.fixed || e.scan) return;
+    if (!demoRun || (e.traced && !demoRun.traced) || (e.traced === demoRun.traced && (e.capturedAt || 0) >= (demoRun.capturedAt || 0))) demoRun = e;
+  });
+  if (want && RUNS.some(function (e) { return e.file === want; })) {
+    sel.value = want; load(want);
+  } else if (want !== "latest" && demoRun) {
+    sel.value = demoRun.file; load(demoRun.file);
   } else if (window.QNX_DOCTOR_LATEST) {
-    render(window.QNX_DOCTOR_LATEST);
+    load("");
   } else if (RUNS.length) {
     sel.value = RUNS[RUNS.length - 1].file; load(sel.value);
   }

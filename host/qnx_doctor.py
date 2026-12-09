@@ -785,6 +785,8 @@ def finish(a, name, raw, label, t=None, app_log=""):
     write_index()
     summarize(data)
     print(f"report data: {os.path.relpath(a.out)}  (raw capture: runs/{name}-{stamp}.jsonl)")
+    if os.path.abspath(a.out) == os.path.join(ROOT, "report", "data.js"):
+        print("view it: report/index.html#run=latest  (or pick 'Latest run' in the page's Run menu)")
 
 
 def cmd_run(a):
