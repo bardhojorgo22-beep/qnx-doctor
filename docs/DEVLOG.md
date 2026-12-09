@@ -754,3 +754,37 @@ Gate before pushing: `scripts/demo.sh --no-open` exit 0 (deadlock: critical; fix
 From now on the runs a gate makes are kept in `.work/gate-runs/` (gitignored), not committed: each gate adds about
 6.5 MB of traces, and the README images are made from the committed default run (`deadlock_demo-20261209-192849`).
 `runs/index.js` was rebuilt with `qnx_doctor.py index` and the tests re-run on that tree: OK.
+
+## 2026-12-09 - Judge pass 3: README images and GIF, "scan any running app"
+
+**Images** (`docs/img/`, made by `scripts/report_media.py` from the committed default run
+`deadlock_demo-20261209-192849`, dark theme, 1000 px wide): `replay.gif` (30 frames over the zoom window
+291.796-291.875 ms, last frame held 3 s; 1014 KiB), `replay-before.png` (t = 291.8365 ms: A→B and B→C grey, C running),
+`replay-at.png` (t = 291.845 ms: all three edges red), `replay-after.png` (t = 2000 ms, whole capture),
+`report-verdict.png` (top of the page). They are at the top of README.md, replacing `report-deadlock.png`
+(the file stays in `docs/img/`). The README also describes the verdict, the replay, `#run=latest`, live mode
+and the browser tests.
+
+**Scan of a program that is not ours**: `io-sock`, the QNX 8 network stack, on the running target:
+```
+$ ssh qnx 'sudo -n pidin -F "%a %N"' | awk '{print $2}' | sort -u     (excerpt)
+devb-eide devc-pty devc-ser8250 dhcpcd io-sock io-usb-otg mqueue pipe qconn random slogger2 sshd ...
+$ python3 host/qnx_doctor.py scan --trace io-sock
+kernel trace: 212975 thread events, saved runs/io-sock-20261209-193532.kev.gz
+threads: 51, wait-for edges: 0, findings: 0
+  no deadlock or priority inversion found
+report data: report/data.js  (raw capture: runs/io-sock-20261209-193532.jsonl)
+$ ssh qnx 'sudo -n pidin -p io-sock' | wc -l
+52                                   (51 threads + header: matches the scan)
+```
+From the saved run: the largest blocked total is `iousb_poll_tq` 1.678 ms; `virtio_pci0 irq 257` ran 462 times in
+the capture (README says "most likely" the scan's own ssh traffic: that is an inference, not measured).
+Only `io-sock` was tried, and the README says so. The page rendered it (green HEALTHY, 51 lanes), which showed a
+pre-existing problem: with no edges the wait-for graph puts the nodes in a grid, and its height was capped, so 51 nodes
+were cut off. The height now fits all nodes.
+
+Gate before pushing: `scripts/demo.sh --no-open` exit 0 (deadlock critical; fixed clean; inversion 1752.5 ms serious;
+fixed 252.3 ms clean); images regenerated (byte-identical to the committed ones); gate runs moved to
+`.work/gate-runs/`, `qnx_doctor.py index` (44 runs), then `python3 -m unittest discover -s tests`: Ran 40 tests, OK.
+`host/qnx_doctor.py` lines cited by `docs/HOW_WE_USE_QNX.md` (235, 241-250, 702-703) rechecked: unchanged.
+This ends the five-item judge pass.

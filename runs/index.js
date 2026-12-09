@@ -972,6 +972,33 @@ window.QNX_DOCTOR_RUNS = [
   }
  },
  {
+  "when": "2026-12-09 19:35",
+  "file": "io-sock-20261209-193532.js",
+  "app": "io-sock (scan)",
+  "demo": "io-sock",
+  "args": "(scan)",
+  "scan": true,
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796841327,
+  "durationMs": 3490,
+  "method": "kernel trace (tracelogger, 212975 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [],
+  "longestBlock": {
+   "thread": "iousb_poll_tq",
+   "ms": 0.3,
+   "state": "reply",
+   "stillBlockedAtEnd": false,
+   "blockedAtStart": false
+  }
+ },
+ {
   "when": "2026-12-09 02:37",
   "file": "mutex_deadlock_demo-20261209-023733.js",
   "app": "mutex_deadlock_demo",

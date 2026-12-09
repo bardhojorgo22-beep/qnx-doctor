@@ -6,7 +6,16 @@ wait-for graph, a thread-state timeline, a per-thread delay chart and plain-lang
 
 Built for the QNX Global Hackathon, category **Developer Tooling and Host Tools**. License: MIT.
 
-![Report for deadlock_demo: a critical deadlock finding, and a timeline where three threads block at about 292 ms and never run again](docs/img/report-deadlock.png)
+![Time-travel replay of a real kernel trace: A_client blocks on B_server, B_server on C_server, and when C_server blocks on A_client at 291.845 ms the loop turns red](docs/img/replay.gif)
+
+*The replay above is a real kernel trace from QNX 8.0 (run `deadlock_demo-20261209-192849`): the whole deadlock
+forms in 19 microseconds, 291.826 → 291.845 ms into the capture.*
+
+| Before: the chain is forming | At 291.845 ms: the loop closes | After: frozen for good |
+|---|---|---|
+| ![Two grey edges: A_client waits on B_server, B_server waits on C_server; C_server is still running](docs/img/replay-before.png) | ![All three edges red: C_server is now SEND-blocked on A_client](docs/img/replay-at.png) | ![Whole capture: the threads stay blocked for the remaining 3.2 seconds](docs/img/replay-after.png) |
+
+![Top of the report: a red DEADLOCK verdict, one plain-English sentence, and the known fix as a diff](docs/img/report-verdict.png)
 
 ## The problem
 
@@ -23,8 +32,12 @@ QNX Doctor answers "who is waiting on whom, since when, and why" from real kerne
 
 ## What the report shows
 
-Open `report/index.html` (no build step, no server). From top to bottom:
+Open `report/index.html` (no build step, no server). It opens on the newest buggy `deadlock_demo` run;
+`report/index.html#run=latest` (or **Latest run** in the Run menu) shows the run you made last. From top to bottom:
 
+- **Verdict**: a big red **DEADLOCK** (orange for a priority inversion, green **HEALTHY** for a clean run), one
+  plain-English sentence, and for the bundled demos the known fix as a small diff. The diff is shown only;
+  QNX Doctor never edits your code.
 - **Findings**: for example *CRITICAL: Deadlock: A_client → B_server → C_server → A_client*, with the measured
   block times ("Kernel trace: C_server was the last to block, at 291.5 ms; from then on none of these threads ran
   again") and a fix ("C_server's MsgSend to A_client is never received, because A_client is itself blocked ... make
@@ -35,8 +48,11 @@ Open `report/index.html` (no build step, no server). From top to bottom:
   A red line marks when a deadlock formed; a shaded band marks a priority inversion.
 - **Delay per thread**: stacked bars of time spent blocked on SEND, REPLY and mutexes and time spent ready
   (waiting for a CPU), largest first.
-- **Wait-for graph**: an arrow means "is blocked waiting on", labelled SEND, REPLY, MUTEX or JOIN.
-  A deadlock is a closed red loop.
+- **Wait-for graph with time-travel replay**: an arrow means "is blocked waiting on", labelled SEND, REPLY, MUTEX
+  or JOIN. Press **Play** or drag the slider: an arrow appears the moment its thread blocks, and a deadlock loop turns
+  red the moment it closes. The lanes under the graph and a dashed line in the timeline mark the same moment. *Who*
+  waits on whom comes from the procfs scans, *when* from the kernel trace; nothing is interpolated. When the graph
+  forms within under 1% of the capture (a deadlock closes in microseconds) the replay opens zoomed on that moment.
 - **Before and after the fix**: for each demo, the buggy run next to the fixed run with the same arguments, with real
   numbers. "≥" marks a wait that was already running when the capture began or still running when it ended.
 - A **Run** menu to open any saved run in `runs/`, a light/dark toggle, and a table view for every chart.
@@ -116,10 +132,43 @@ Other commands:
 python3 host/qnx_doctor.py --help
 python3 host/qnx_doctor.py run --trace inversion_demo 1500      # arguments after the app go to the app
 python3 host/qnx_doctor.py scan --trace my_app                  # an app already running on the target
+python3 host/qnx_doctor.py live deadlock_demo                   # the report updates while it runs (Ctrl+C stops)
 python3 host/qnx_doctor.py run --trace path/to/my_app --my-flag  # your own QNX binary
 python3 host/qnx_doctor.py analyze runs/deadlock_demo-20261209-030609.jsonl --app deadlock_demo --kev runs/deadlock_demo-20261209-030609.kev.gz
 python3 -m unittest discover -s tests -v                        # tests on saved runs, no target needed
+python3 scripts/report_media.py shots                           # README screenshots and GIF (headless Chrome/Edge)
 ```
+
+The tests need the SDP environment sourced (they run `traceprinter`). `tests/test_report.py` loads the page in a
+headless Chromium-family browser (Chrome/Chromium, or from WSL the Windows Microsoft Edge) and is skipped without one.
+
+### Scan any running app
+
+QNX Doctor is not limited to our demos. `scan` attaches to any process already running on the target, by its exact
+name. Here it is pointed at `io-sock`, the QNX 8 network stack, on the running QEMU target:
+
+```
+$ python3 host/qnx_doctor.py scan --trace io-sock
+kernel trace: 212975 thread events, saved runs/io-sock-20261209-193532.kev.gz
+threads: 51, wait-for edges: 0, findings: 0
+  no deadlock or priority inversion found
+report data: report/data.js  (raw capture: runs/io-sock-20261209-193532.jsonl)
+view it: report/index.html#run=latest  (or pick 'Latest run' in the page's Run menu)
+```
+
+The report shows a green HEALTHY verdict, all 51 threads of `io-sock` (`softirq_0`, `vtnet0 rxq 0`,
+`resmgr chan 1`, ...) with their states from the kernel trace (its `virtio_pci0 irq 257` thread ran 462 times in
+the 3.5 s, most likely the ssh traffic of the scan itself), and a delay chart where the worst blocked total is
+1.7 ms (`iousb_poll_tq`). QNX's own `pidin -p io-sock` lists the same 51 threads. To find a process name, run
+`pidin -F "%a %N"` on the target; `scan` takes any of them (only `io-sock` and our demos were tried).
+
+### Live mode
+
+`python3 host/qnx_doctor.py live APP [ARGS]` starts APP on the target and streams the scanner's output; about once a
+second it rewrites `report/live.js` from the newest 10 s (`--window`). Open `report/index.html#run=live` (or
+**Live session** in the Run menu): the page reloads it every second and shows a LIVE banner. Ctrl+C (or `--seconds N`)
+stops the app and saves the session in `runs/` like any other run. Live mode uses procfs sampling only; for an exact
+kernel-trace timeline use `run --trace`.
 
 Every run writes `report/data.js` and keeps the raw data in `runs/` (`.jsonl` scanner capture, `.kev.gz` kernel
 trace, `.js` report data). `runs/index.js` lists them for the report's Run menu.
@@ -227,11 +276,12 @@ before/after view; `python3 host/qnx_doctor.py index` rebuilds it.
 |---|---|
 | `scanner/qnx_doctor_scan.c` | target-side scanner (C): one JSON line per thread, optional repeated samples |
 | `host/qnx_doctor.py` | host tool (Python 3, standard library): build, deploy, capture, trace, analysis, report data |
-| `report/index.html` | the report page (plain HTML/SVG/JS); `report/data.js` is the latest run, `sample-data.js` the original mock-up |
+| `report/index.html` | the report page (plain HTML/SVG/JS); `report/data.js` is the latest run, `sample-data.js` the original mock-up, `fixes.js` the known fixes of the demos |
 | `samples/` | buggy programs and their fixed versions (`*_fixed.c`), see `samples/README.md` |
 | `runs/` | raw data and report data from real runs on the QNX target |
-| `tests/` | unit tests of the graph, cycle search and trace parsing on saved runs |
+| `tests/` | unit tests of the graph, cycle search and trace parsing on saved runs; browser tests of the report page |
 | `scripts/boot-qnx.sh`, `scripts/demo.sh` | boot the QEMU target; one-command demo |
+| `scripts/report_media.py` | screenshots and the replay GIF of the report, rendered headless from real saved runs |
 | `docs/TUTORIAL.md` | codelab: buggy → detected → fixed → clean |
 | `docs/VIDEO.md` | shot list for the under-3-minute demo video |
 | `docs/DEVLOG.md` | every step with the real commands and output that proved it |

@@ -508,7 +508,7 @@
         NODES[t.id] = { c: c, st: st, segs: D.timeline[t.id] || [], k: null };
       });
       var maxY = 0; Object.keys(pos).forEach(function (id) { maxY = Math.max(maxY, pos[id].y); });
-      svg.setAttribute("viewBox", "0 0 " + W + " " + Math.min(Hh + 20, Math.max(120, maxY + NR + 22)));
+      svg.setAttribute("viewBox", "0 0 " + W + " " + Math.max(120, maxY + NR + 22));   // tall enough for every node
       if (!D.waitFor.length) el("text", { x: W / 2, y: 20, "text-anchor": "middle" }, svg).textContent =
         "No thread was blocked on another thread of this app at the end of the capture.";
       clear("graph").appendChild(svg);
