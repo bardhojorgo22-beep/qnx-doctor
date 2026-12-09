@@ -1,0 +1,8 @@
+# cross-compiled QNX binaries
+scanner/qnx_doctor_scan
+samples/*
+!samples/*.c
+!samples/README.md
+hello/hello
+*.o
+*.jsonl
