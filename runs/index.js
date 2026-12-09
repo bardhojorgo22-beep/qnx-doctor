@@ -233,6 +233,35 @@ window.QNX_DOCTOR_RUNS = [
   }
  },
  {
+  "when": "2026-12-09 19:32",
+  "file": "deadlock_demo-20261209-193239.js",
+  "app": "deadlock_demo (live)",
+  "demo": "deadlock_demo",
+  "args": "(live)",
+  "scan": true,
+  "fixed": false,
+  "traced": false,
+  "capturedAt": 1796841147,
+  "durationMs": 10001,
+  "method": "procfs sampling every 50 ms (200 samples), qnx_doctor_scan on target",
+  "appResult": [],
+  "findings": {
+   "critical": 1,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [
+   "Deadlock: A_client → B_server → C_server → A_client"
+  ],
+  "longestBlock": {
+   "thread": "A_client",
+   "ms": 9850,
+   "state": "reply",
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
+  }
+ },
+ {
   "when": "2026-12-09 02:35",
   "file": "deadlock_demo_fixed-20261209-023555.js",
   "app": "deadlock_demo_fixed",

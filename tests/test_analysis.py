@@ -288,3 +288,37 @@ class SavedTrace(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveWindow(unittest.TestCase):
+    """qnx_doctor.py live: the newest --window seconds of a real saved capture, rebased to start at 0 ms."""
+
+    def test_live_file_from_a_saved_capture(self):
+        import glob
+        import tempfile
+        from types import SimpleNamespace
+        raw = sorted(glob.glob(os.path.join(RUNS, "deadlock_demo-*.jsonl")))[-1]
+        with open(raw) as f:
+            lines = f.readlines()
+        a = SimpleNamespace(window=1.0, interval=50)
+        out = os.path.join(tempfile.mkdtemp(), "live.js")
+        old, q.LIVE_JS = q.LIVE_JS, out
+        try:
+            self.assertTrue(q.write_live("deadlock_demo", lines, a, 7, 0.0, done=True))
+        finally:
+            q.LIVE_JS = old
+        with open(out) as f:
+            txt = f.read()
+        data = json.loads(txt[txt.index("=") + 1:].strip().rstrip(";"))
+        self.assertEqual(data["meta"]["live"]["seq"], 7)
+        self.assertTrue(data["meta"]["live"]["done"])
+        self.assertLessEqual(data["meta"]["durationMs"], 1000 + 50 + 1)     # 1 s window (+ one interval)
+        self.assertTrue(all(s[0] >= 0 for segs in data["timeline"].values() for s in segs))
+        self.assertTrue(any(f["title"].startswith("Deadlock") for f in data["findings"]))
+
+    def test_nothing_written_before_the_app_appears(self):
+        from types import SimpleNamespace
+        a = SimpleNamespace(window=1.0, interval=50)
+        lines = ['{"type":"meta","interval_ms":50}', '{"type":"sample","seq":0,"t_ms":0.0,"cycles":1}',
+                 json.dumps(thread(1, 1, "RECEIVE", proc="other"))]
+        self.assertFalse(q.write_live("deadlock_demo", lines, a, 1, 0.0))

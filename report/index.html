@@ -726,13 +726,40 @@
     return d.toISOString().slice(0, 16).replace("T", " ");
   }
   h("option", "Latest run (report/data.js)", sel).value = "";
+  h("option", "Live session (qnx_doctor.py live)", sel).value = "live";
   RUNS.slice().reverse().forEach(function (e) {
     h("option", e.app + " · " + when(e) + (e.traced ? " · kernel trace" : " · sampled"), sel).value = e.file;
   });
   var banner = document.getElementById("loadBanner");
+  // live session (qnx_doctor.py live APP): poll report/live.js once a second; it is rewritten atomically
+  var liveTimer = 0, liveSeq = null;
+  function loadLive() {
+    var s = document.createElement("script");
+    s.src = "live.js?" + Date.now();
+    s.onload = function () {
+      s.remove();
+      if (document.body.getAttribute("data-run") !== "live") return;      // the user switched runs meanwhile
+      var D = window.QNX_DOCTOR_DATA, L = (D && D.meta && D.meta.live) || {};
+      if (L.seq !== liveSeq) { liveSeq = L.seq; render(D); }
+      banner.hidden = false;
+      banner.textContent = (L.done ? "Live session ended (saved in runs/ like any run). " : "● LIVE · ") +
+        "Updated " + L.updated + ", " + L.elapsedS + " s after the start; showing the last " + L.windowS + " s of procfs scans" +
+        (L.done ? "." : ", refreshed every second.");
+      if (!L.done) liveTimer = setTimeout(loadLive, 1000);
+    };
+    s.onerror = function () {
+      s.remove();
+      banner.hidden = false;
+      banner.textContent = "Waiting for live data: run  python3 host/qnx_doctor.py live APP  (it writes report/live.js).";
+      liveTimer = setTimeout(loadLive, 1000);
+    };
+    document.body.appendChild(s);
+  }
   function load(file) {
     banner.hidden = true;
+    clearTimeout(liveTimer); liveSeq = null;
     document.body.setAttribute("data-run", file || "latest");
+    if (file === "live") { loadLive(); return; }
     if (!file) { render(window.QNX_DOCTOR_LATEST); return; }
     var s = document.createElement("script");
     s.src = "../runs/" + file;
@@ -845,7 +872,9 @@
     if (e.demo !== "deadlock_demo" || e.fixed || e.scan) return;
     if (!demoRun || (e.traced && !demoRun.traced) || (e.traced === demoRun.traced && (e.capturedAt || 0) >= (demoRun.capturedAt || 0))) demoRun = e;
   });
-  if (want && RUNS.some(function (e) { return e.file === want; })) {
+  if (want === "live") {
+    sel.value = "live"; load("live");
+  } else if (want && RUNS.some(function (e) { return e.file === want; })) {
     sel.value = want; load(want);
   } else if (want !== "latest" && demoRun) {
     sel.value = demoRun.file; load(demoRun.file);

@@ -650,7 +650,7 @@ def write_index():
         entries.append({
             "when": "{}-{}-{} {}:{}".format(*stamp.groups()) if stamp else None,
             "file": os.path.basename(js), "app": m["app"], "demo": app.removesuffix("_fixed"),
-            "args": m["app"][len(app):].strip(), "scan": m["app"].endswith("(scan)"),
+            "args": m["app"][len(app):].strip(), "scan": m["app"].endswith(("(scan)", "(live)")),
             "fixed": app.endswith("_fixed"), "traced": m.get("method", "").startswith("kernel trace"),
             "capturedAt": m.get("capturedAt"), "durationMs": m["durationMs"], "method": m.get("method", ""),
             "appResult": [l for l in m.get("appOutput", []) if l.startswith("RESULT")],
@@ -813,6 +813,68 @@ def cmd_scan(a):
     finish(a, a.name, raw, f"{a.name} (scan)", t)        # joined late: not a controlled run, see write_index
 
 
+LIVE_JS = os.path.join(ROOT, "report", "live.js")
+
+
+def write_live(name, lines, a, seq, started, done=False):
+    """Analyze the newest --window seconds of the stream and write report/live.js for the page to poll."""
+    meta, samples = parse(lines)
+    keep = max(2, int(a.window * 1000 / a.interval))
+    samples = samples[-keep:]
+    if not any(v["proc"] == name for _, s in samples for v in s.values()):
+        return False                                   # the app has not shown up in a sample yet
+    t0 = samples[0][0]
+    samples = [(t - t0, s) for t, s in samples]        # the window starts at 0 ms
+    try:
+        data = analyze(meta, samples, app=name, interval=a.interval, run_label=f"{name} (live)")
+    except SystemExit:
+        return False
+    data["meta"]["live"] = {"seq": seq, "updated": time.strftime("%H:%M:%S"), "elapsedS": round(time.time() - started, 1),
+                            "windowS": a.window, "done": done}
+    tmp = LIVE_JS + ".tmp"
+    write_js(data, tmp)
+    os.replace(tmp, LIVE_JS)                           # the page never reads a half-written file
+    return True
+
+
+def cmd_live(a):
+    """Start APP on the target and keep report/live.js updated from a streaming scan until Ctrl+C or --seconds."""
+    binary = a.app if os.sep in a.app else os.path.join(ROOT, "samples", a.app)
+    name = os.path.basename(binary)
+    if not os.path.isfile(binary):
+        die(f"{binary} not found" + ("; run `qnx_doctor.py build` first" if os.sep not in a.app else ""))
+    t = Target(a.host, a.port, a.user)
+    t.check()
+    sp = sudo_prefix(t)
+    t.copy(binary, SCANNER)
+    launch = " ".join(shlex.quote(x) for x in [f"./{name}"] + a.args)
+    wrapped = shlex.quote(f"{launch}; echo QNX_DOCTOR_EXIT=$?")
+    t.run(f"nohup sh -c {wrapped} > {shlex.quote(name)}.log 2>&1 < /dev/null &")
+    count = int(a.seconds * 1000 / a.interval) if a.seconds else 10 ** 8
+    scan = f"{sp}./qnx_doctor_scan -n {shlex.quote(name)} -i {a.interval} -c {count}"
+    proc = subprocess.Popen(t.ssh + [t.dest, scan], stdout=subprocess.PIPE, text=True, bufsize=1)
+    print(f"live: {name} is running on the target. Open report/index.html#run=live  (Ctrl+C to stop)", flush=True)
+    lines, seq, started, last = [], 0, time.time(), 0.0
+    try:
+        for line in proc.stdout:
+            lines.append(line)
+            now = time.time()
+            if line.startswith('{"type":"sample"') and now - last >= a.refresh:
+                last = now
+                if write_live(name, lines, a, seq + 1, started):
+                    seq += 1
+                    print(f"\rlive update {seq} ({now - started:.0f} s)", end="", flush=True)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        proc.terminate()
+        t.run(f"slay -f {shlex.quote(name)} 2>/dev/null; true", check=False)
+    print()
+    write_live(name, lines, a, seq + 1, started, done=True)
+    app_log = t.run(f"cat {shlex.quote(name)}.log 2>/dev/null; true", check=False)
+    finish(a, name, "".join(lines), " ".join([name] + a.args) + " (live)", t, app_log)   # saved like any run
+
+
 def cmd_analyze(a):
     if not os.path.isfile(a.raw):
         die(f"{a.raw} not found")
@@ -871,6 +933,14 @@ def main(argv=None):
     add_common(s, suppress=True)
     s.add_argument("name", help="exact process name on the target")
     s.set_defaults(fn=cmd_scan)
+    lv = sub.add_parser("live", help="run APP on the target and update the report while it runs")
+    add_common(lv, suppress=True)
+    lv.add_argument("--seconds", type=float, default=0, help="stop after this many seconds (default: until Ctrl+C)")
+    lv.add_argument("--refresh", type=float, default=1.0, help="seconds between report updates (default 1)")
+    lv.add_argument("--window", type=float, default=10.0, help="seconds of history shown (default 10)")
+    lv.add_argument("app", help="program in samples/ (built with `build`), or a path to any QNX binary")
+    lv.add_argument("args", nargs=argparse.REMAINDER, help="arguments for the program")
+    lv.set_defaults(fn=cmd_live)
     z = sub.add_parser("analyze", help="re-analyze a saved capture (runs/*.jsonl) offline")
     add_common(z, suppress=True)
     z.add_argument("raw", help="saved scanner capture (.jsonl)")

@@ -714,3 +714,43 @@ OK
 The 19:10 runs in `runs/` were made by an earlier `demo.sh` run today that had not been committed yet; they are
 committed with this pass. `docs/HOW_WE_USE_QNX.md` cites `host/qnx_doctor.py:235, 241-250, 702-703`; all new
 host code is below those lines and they were rechecked unchanged.
+
+## 2026-12-09 - Judge pass 2: `qnx_doctor.py live APP` (stretch goal, done in about 20 minutes)
+
+The scanner already flushes after every sample (`scanner/qnx_doctor_scan.c:340`), so live mode needed no target
+changes. `live` copies APP and the scanner, starts APP with `nohup`, and reads the scanner's stream over one ssh
+connection (`-c` large or `--seconds`). About once a second (`--refresh`) it analyzes the newest `--window` seconds
+(default 10), rebased to start at 0 ms, and writes `report/live.js` atomically (write + `os.replace`). On Ctrl+C or
+`--seconds` it stops the app (`slay`), writes a final `live.js` with `done: true`, and saves the whole stream as a
+normal run in `runs/` (label "(live)"; `runs/index.js` treats it like a scan, so it is not used for "Before and after"
+or as the page's default). The page's `#run=live` (also "Live session" in the Run menu) reloads `live.js` with a script tag
+every second (works from `file://`, no server), re-renders when the data changes, and shows a LIVE banner.
+Live data is procfs sampling only (no kernel trace: the trace is fetched and parsed after `tracelogger` stops).
+`report/live.js` is gitignored. HOW_WE_USE_QNX.md's cited lines were rechecked: an extra docstring line
+had moved them by one, so that line was dropped (the command is listed by `--help`).
+
+Run on the QEMU target, with the page loaded in headless Edge 6 s in:
+```
+$ python3 host/qnx_doctor.py live --seconds 10 deadlock_demo
+live: deadlock_demo is running on the target. Open report/index.html#run=live  (Ctrl+C to stop)
+live update 10 (10 s)
+threads: 4, wait-for edges: 3, findings: 1
+  [critical] Deadlock: A_client → B_server → C_server → A_client
+report data: report/data.js  (raw capture: runs/deadlock_demo-20261209-193239.jsonl)
+exit=0
+
+page (#run=live), dumped mid-session:
+  data-run="live"
+  meta: deadlock_demo (live) · qnxqemu - QNX 8.0.0 - x86pc · 4,851 ms captured
+  loadBanner: ● LIVE · Updated 19:32:33, 5.2 s after the start; showing the last 10 s of procfs scans, refreshed every second.
+  vTitle: ■ DEADLOCK: deadlock_demo is frozen for good
+```
+Index entry of the saved session: `"app": "deadlock_demo (live)", "scan": true, "traced": false`.
+New tests (`tests/test_analysis.py` LiveWindow): the live file from a real saved capture has a 1 s window starting at
+0 ms with the deadlock finding; nothing is written before the app appears in a sample.
+
+Gate before pushing: `scripts/demo.sh --no-open` exit 0 (deadlock: critical; fixed: clean; inversion: H waited
+1754.3 ms, serious; fixed: 252.2 ms, clean), then `python3 -m unittest discover -s tests`: Ran 40 tests, OK.
+From now on the runs a gate makes are kept in `.work/gate-runs/` (gitignored), not committed: each gate adds about
+6.5 MB of traces, and the README images are made from the committed default run (`deadlock_demo-20261209-192849`).
+`runs/index.js` was rebuilt with `qnx_doctor.py index` and the tests re-run on that tree: OK.

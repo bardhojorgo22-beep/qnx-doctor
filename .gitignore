@@ -9,3 +9,4 @@ hello/hello
 !runs/*.jsonl
 __pycache__/
 .work/
+report/live.js*
