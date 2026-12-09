@@ -39,6 +39,12 @@ NOT doing: auto-fix and retest (Upgrade 3). Do not build it.
 - Commit small and often with clear messages; push to origin main. Keep README build instructions accurate (QNX 8.0, QEMU, qcc).
 - Open-source friendly: MIT, no secrets, no credentials in the repo.
 
+## Evidence rule
+- Never say something works without running it on the QNX target and showing the real command and real output.
+- When you use a QNX function or struct field, cite the header file and line where you found it.
+- Keep `docs/DEVLOG.md`: for each step, the command run, the real output (trimmed), and what it proved. Append, never rewrite history.
+- If something fails or you are unsure, say so plainly. A failed run logged honestly is better than a guessed success.
+
 ## Plan (do in order, get each working before the next)
 1. Scanner (C, runs on target): walk /proc, for each process/thread output JSON lines: pid, tid, name, priority, state,
    and if blocked on SEND/REPLY/MUTEX the object it waits on (read the fields from the real struct in sys/debug.h).
