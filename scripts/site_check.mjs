@@ -95,10 +95,16 @@ await mouse("mousePressed", box.x + 2, box.y); await mouse("mouseReleased", box.
 await sleep(100);
 const pb = await js(`(() => { const r = document.getElementById("playBtn").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
 const before = (await state()).t;
+const r0 = await js(`({ t: QNX_DOCTOR_REPLAY.time(), w: QNX_DOCTOR_REPLAY.window(), ms: QNX_DOCTOR_REPLAY.playMs })`);
+const w0 = Date.now();
 await mouse("mousePressed", pb.x, pb.y); await mouse("mouseReleased", pb.x, pb.y);
 await sleep(1500);
 const playing = await state();
-check("Play animates the replay", playing.t !== before && /Pause/.test(playing.play), `${before} -> ${playing.t} (${playing.play})`);
+const r1 = await js(`QNX_DOCTOR_REPLAY.time()`), elapsed = Date.now() - w0;
+// smooth = moving at the intended speed: the window plays in PLAY_MS of wall time
+const expected = (r0.w[1] - r0.w[0]) * elapsed / r0.ms, got = r1 - r0.t;
+check("Play animates the replay at the intended speed", /Pause/.test(playing.play) && got > expected * 0.5 && got < expected * 1.2,
+  `${before} -> ${playing.t} (${playing.play}); moved ${got.toFixed(5)} ms of trace in ${elapsed} ms, expected ~${expected.toFixed(5)}`);
 
 const last = await state();
 check("no console errors, exceptions or failed requests", problems.length === 0 && last.pageErrors.length === 0,

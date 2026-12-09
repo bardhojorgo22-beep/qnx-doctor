@@ -902,3 +902,53 @@ inversion 2, thresholds, tool errors 1 (missing file, unknown option, bad `--fai
 parses and its text goes to stderr, kernel-traced deadlock 2. First run: 1 failure, the test took the newest
 `deadlock_demo` capture, which was the live session and has no `.kev.gz`; it now takes the newest traced one. Then OK.
 Gate: `scripts/demo.sh --no-open` exit 0 with the buggy demos now exiting 2 inside it (inversion 1758.9 ms; fixed 252.1 ms); `python3 -m unittest discover -s tests`: Ran 50 tests, OK.
+
+## 2026-12-09 - Round 2, step 4: final gate and live check
+
+README top now links the live demo. Gate before that push: `scripts/demo.sh --no-open` exit 0 (deadlock critical;
+fixed clean; inversion 1754.5 ms serious; fixed 252.7 ms clean); tests: Ran 50 tests, OK. Pushed `b702011`.
+```
+$ gh api repos/bardhojorgo22-beep/qnx-doctor/pages/builds/latest --jq '.commit + " " + .status'   (polled every 15 s)
+20:18:19 pushed ... 20:19:04  b702011c2f3ce2558d84d48ff7144255e274c487 built
+$ curl -s -o /dev/null -w "%{http_code}" https://bardhojorgo22-beep.github.io/qnx-doctor/      200
+$ curl -s https://bardhojorgo22-beep.github.io/qnx-doctor/README.md | grep -c "Live demo:"       1
+$ python3 scripts/site_check.py https://bardhojorgo22-beep.github.io/qnx-doctor/                exit=0
+ok True location https://bardhojorgo22-beep.github.io/qnx-doctor/report/index.html#run=deadlock_demo-20261209-192849.js
+  PASS page loads and renders the default run
+  PASS opens on the buggy deadlock_demo run with a red verdict | deadlock_demo-20261209-192849.js | ■ DEADLOCK: ...
+  PASS run menu lists the saved runs | 46 runs, 48 menu entries
+  PASS picking a run in the menu loads it from runs/ | inversion_demo-20261209-192901.js -> inversion_demo 1500 · ...
+  PASS dragging the slider moves replay time | t = 291.7960 ms -> t = 291.8750 ms
+  PASS graph changes with the slider (edges off at the start, red loop at the end) | start [00,00,00] end [11,11,11]
+  PASS Play animates the replay | t = 291.7960 ms -> t = 291.8108 ms (❚❚ Pause)
+  PASS no console errors, exceptions or failed requests | none (7 responses)
+```
+A headless Edge screenshot of the live root URL (`#theme=dark`) shows the report: red DEADLOCK verdict, the fix diff,
+KPIs, findings. Noticed, not changed: on this run the finding's sampled estimate says the cycle closed "at about
+284 ms", the verdict (from the trace annotation) says "about 292 ms"; the same finding also gives the kernel-trace
+time, 291.8 ms. This ends round 2. (This DEVLOG entry went through one more gate before its own push.)
+
+**The gate for this entry failed**, so nothing was pushed:
+```
+FAIL: test_play_advances_time (test_report.ReportInBrowser.test_play_advances_time)
+AssertionError: 290.582 not greater than 290.582
+Ran 50 tests in 90.431s   FAILED (failures=1)
+```
+During a gate the newest traced deadlock run is the gate's own capture (`deadlock_demo-20261209-201936`).
+Reproduced with that run: 3 of 5 failed; with the committed default run 5 of 5 passed. Cause: under
+`--virtual-time-budget` the headless browser runs only about one animation frame, so autoplay moves time by about one
+frame (291.8063 -> 291.8064 ms on the old run, which reads with 4 decimals; the new run's wider window reads
+with 3 decimals, so the move rounds away). The page was fine and the test was weak. Changes:
+- `tests/test_report.py`: `test_autoplay_starts` checks only that `#...&play` starts the replay (Pause shown, time not
+  before the start).
+- `scripts/site_check.mjs` (real time over DevTools, used by `tests/test_hosting.py` and for the live site) now
+  checks the speed: moved trace time vs. window span × elapsed / 8 s. The page exposes `QNX_DOCTOR_REPLAY.time()`
+  and `.playMs` for it.
+```
+$ python3 scripts/site_check.py --serve      (3 times)
+moved 0.02914 ms of trace in 1521 ms, expected ~0.02928
+moved 0.02898 ms of trace in 1513 ms, expected ~0.02913
+moved 0.02898 ms of trace in 1510 ms, expected ~0.02907
+```
+i.e. the replay runs within 0.5% of its intended speed.
+Gate after the fix: `scripts/demo.sh --no-open` exit 0 (inversion 1752.5 ms serious; fixed 252.7 ms clean); tests: Ran 50 tests, OK. Pushed.

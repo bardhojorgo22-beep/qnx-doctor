@@ -712,7 +712,8 @@
     playBtn.onclick = function () { if (playing) pause(); else play(); };
     scrub.oninput = function () { if (playing) pause(); show(win[0] + (+scrub.value / 10000) * (win[1] - win[0])); };
     zoomBtn.onclick = function () { var keep = t; setWin(win === zoom ? [0, maxT] : zoom); show(keep); };
-    window.QNX_DOCTOR_REPLAY = { show: function (v) { show(v); return t; }, play: play, pause: pause,
+    window.QNX_DOCTOR_REPLAY = { show: function (v) { show(v); return t; }, play: play, pause: pause, time: function () { return t; },
+      playMs: PLAY_MS,
       window: function () { return win.slice(); }, closeAt: tClose };
 
     // start: a moment from the URL (#...&t=MS), else the end of the window (the final graph)
