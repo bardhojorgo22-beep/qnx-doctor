@@ -681,7 +681,7 @@ def cmd_build(a):
         out = src[:-2]
         print("qcc", os.path.relpath(src, ROOT), flush=True)
         try:
-            subprocess.run(["qcc", "-Vgcc_ntox86_64", "-Wall", "-O2", src, "-o", out], check=True)
+            subprocess.run(["qcc", "-Vgcc_ntox86_64", "-Wall", "-Wextra", "-O2", src, "-o", out], check=True)
         except FileNotFoundError:
             die("qcc not found: run `source ~/qnx800/qnxsdp-env.sh` first")
         except subprocess.CalledProcessError:

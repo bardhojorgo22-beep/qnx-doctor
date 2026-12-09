@@ -550,3 +550,11 @@ titles: 30× "same"). `python3 -m unittest discover -s tests` → `Ran 29 tests 
   $ scripts/demo.sh --bogus     -> usage: scripts/demo.sh [--no-open]   (--help for details)   exit=2
   $ bash -n scripts/demo.sh     -> syntax-ok
   ```
+
+## 2026-12-09 - Review pass 5 (C warnings, index tests)
+
+- All C code (scanner, 8 samples, crash test) compiled with `qcc -Vgcc_ntox86_64 -Wall -Wextra -O2`: zero warnings.
+  `qnx_doctor.py build` now uses `-Wextra` too, so new warnings show up; rebuilt all 9 binaries cleanly.
+- New tests for the data behind the before/after view: `headline()` marks a wait starting at 0 as `blockedAtStart`;
+  runs/index.js has `demo`/`args`/`scan`/`when` right for the saved scan and the 1500 ms pair; the index lists exactly
+  the saved runs/*.js files. `Ran 32 tests ... OK`.

@@ -5,6 +5,7 @@ Run from the repository root:  python3 -m unittest discover -s tests -v
 The "saved run" tests use real captures from the QEMU target in runs/. The kernel-trace test also needs the SDP's
 traceprinter (found the same way the tool finds it) and is skipped without it.
 """
+import json
 import os
 import sys
 import unittest
@@ -219,6 +220,31 @@ class SnapshotRules(unittest.TestCase):
         self.assertIn("client", d["findings"][0]["title"])
         d = q.analyze(*load_run("noreply_demo_fixed-20261209-030901.jsonl"), app="noreply_demo_fixed")
         self.assertEqual(d["findings"], [])
+
+
+class RunIndex(unittest.TestCase):
+    def setUp(self):
+        with open(os.path.join(RUNS, "index.js")) as f:
+            txt = f.read()
+        self.idx = {e["file"]: e for e in json.loads(txt[txt.index("=") + 1:].strip().rstrip(";"))}
+
+    def test_headline_marks_open_waits(self):
+        d = {"meta": {"durationMs": 100}, "findings": [], "threads": [{"id": "a", "name": "A"}, {"id": "b", "name": "B"}],
+             "timeline": {"a": [[0, 40, "mutex"], [40, 100, "run"]], "b": [[10, 30, "reply"]]}}
+        lb = q.headline(d)["longestBlock"]
+        self.assertEqual((lb["thread"], lb["ms"], lb["blockedAtStart"], lb["stillBlockedAtEnd"]), ("A", 40, True, False))
+
+    def test_saved_index_fields(self):
+        scan = self.idx["inversion_demo-20261209-031259.js"]
+        self.assertTrue(scan["scan"])
+        run = self.idx["inversion_demo-20261209-030622.js"]
+        self.assertEqual((run["demo"], run["args"], run["fixed"], run["scan"]), ("inversion_demo", "1500", False, False))
+        self.assertEqual(self.idx["inversion_demo_fixed-20261209-030626.js"]["args"], "1500")
+        self.assertEqual(run["when"], "2026-12-09 03:06")
+
+    def test_index_lists_every_saved_run(self):
+        saved = {f for f in os.listdir(RUNS) if f.endswith(".js") and f != "index.js"}
+        self.assertEqual(saved, set(self.idx))
 
 
 @unittest.skipUnless(q.find_traceprinter(), "traceprinter (QNX SDP) not available")
