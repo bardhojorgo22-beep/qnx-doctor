@@ -262,6 +262,35 @@ window.QNX_DOCTOR_RUNS = [
   }
  },
  {
+  "when": "2026-12-09 20:14",
+  "file": "deadlock_demo-20261209-201418.js",
+  "app": "deadlock_demo",
+  "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
+  "fixed": false,
+  "traced": false,
+  "capturedAt": 1796843653,
+  "durationMs": 3001,
+  "method": "procfs sampling every 50 ms (60 samples), qnx_doctor_scan on target",
+  "appResult": [],
+  "findings": {
+   "critical": 1,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": [
+   "Deadlock: A_client → B_server → C_server → A_client"
+  ],
+  "longestBlock": {
+   "thread": "A_client",
+   "ms": 2716,
+   "state": "reply",
+   "stillBlockedAtEnd": true,
+   "blockedAtStart": false
+  }
+ },
+ {
   "when": "2026-12-09 02:35",
   "file": "deadlock_demo_fixed-20261209-023555.js",
   "app": "deadlock_demo_fixed",
@@ -469,6 +498,26 @@ window.QNX_DOCTOR_RUNS = [
    "stillBlockedAtEnd": false,
    "blockedAtStart": false
   }
+ },
+ {
+  "when": "2026-12-09 20:14",
+  "file": "deadlock_demo_fixed-20261209-201413.js",
+  "app": "deadlock_demo_fixed",
+  "demo": "deadlock_demo",
+  "args": "",
+  "scan": false,
+  "fixed": true,
+  "traced": false,
+  "capturedAt": 1796843649,
+  "durationMs": 3001,
+  "method": "procfs sampling every 50 ms (60 samples), qnx_doctor_scan on target",
+  "appResult": [],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": []
  },
  {
   "when": "2026-12-09 02:36",

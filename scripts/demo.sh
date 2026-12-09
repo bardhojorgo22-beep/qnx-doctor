@@ -52,7 +52,8 @@ for demo in "deadlock_demo" "inversion_demo 1500"; do
         app=$1; shift
         [ "$variant" = fixed ] && app=${app}_fixed
         step "Running $app${*:+ $*} ($variant) with a kernel trace"
-        "${DOCTOR[@]}" run --trace "$app" "$@"
+        # exit status 2 means QNX Doctor found the bug (expected for the buggy versions); 1 is a real error
+        "${DOCTOR[@]}" run --trace "$app" "$@" || [ $? -eq 2 ]
     done
 done
 

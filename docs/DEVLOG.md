@@ -821,3 +821,84 @@ serving /home/hp/qnx-doctor-repo at http://localhost:52159/qnx-doctor/
   tests ... OK`.
 Gate: `scripts/demo.sh --no-open` exit 0 (deadlock critical; fixed clean; inversion 1752.5 ms serious; fixed
 253.9 ms clean); `python3 -m unittest discover -s tests`: Ran 43 tests, OK. Gate runs parked in `.work/gate-runs/`.
+
+## 2026-12-09 - Round 2, step 2: GitHub Pages, homepage, topics
+
+All through REST (`gh api`) and `gh repo edit`; no GraphQL. Account `bardhojorgo22-beep`, token scopes `repo`, `read:org`.
+```
+$ gh api repos/bardhojorgo22-beep/qnx-doctor --jq '{visibility, has_pages, homepage, topics}'
+{"has_pages":false,"homepage":null,"topics":[],"visibility":"public"}
+$ gh api -X POST repos/bardhojorgo22-beep/qnx-doctor/pages -f 'source[branch]=main' -f 'source[path]=/' -f build_type=legacy
+{"url":"https://api.github.com/repos/bardhojorgo22-beep/qnx-doctor/pages","status":null,...,
+ "html_url":"https://bardhojorgo22-beep.github.io/qnx-doctor/","build_type":"legacy",
+ "source":{"branch":"main","path":"/"},"public":true,"https_enforced":true}
+$ gh repo edit bardhojorgo22-beep/qnx-doctor --homepage "https://bardhojorgo22-beep.github.io/qnx-doctor/" \
+    --add-topic qnx --add-topic rtos --add-topic deadlock-detection --add-topic developer-tools --add-topic qemu --add-topic tracing
+exit=0
+$ gh api repos/bardhojorgo22-beep/qnx-doctor --jq '{homepage, topics, has_pages}'
+{"has_pages":true,"homepage":"https://bardhojorgo22-beep.github.io/qnx-doctor/",
+ "topics":["deadlock-detection","developer-tools","qemu","qnx","rtos","tracing"]}
+```
+Polling (curl retries every 15 s, up to 10 min):
+```
+20:10:43
+200 https://bardhojorgo22-beep.github.io/qnx-doctor/report/index.html
+20:12:08
+$ gh api repos/bardhojorgo22-beep/qnx-doctor/pages/builds/latest --jq '{status, commit, duration, error: .error.message}'
+{"commit":"62a6d5e7608a67baad37c2b262253d67ad8e1c19","duration":88619,"error":null,"status":"built"}
+200 /   200 /report/   200 /runs/index.js   200 /docs/img/replay.gif
+```
+Live site in headless Edge, entering at the site root (so the redirect is tested too):
+```
+$ python3 scripts/site_check.py https://bardhojorgo22-beep.github.io/qnx-doctor/        exit=0
+ok True location https://bardhojorgo22-beep.github.io/qnx-doctor/report/index.html#run=deadlock_demo-20261209-192849.js
+  PASS page loads and renders the default run
+  PASS opens on the buggy deadlock_demo run with a red verdict | deadlock_demo-20261209-192849.js | ■ DEADLOCK: ...
+  PASS run menu lists the saved runs | 44 runs, 46 menu entries
+  PASS picking a run in the menu loads it from runs/ | inversion_demo-20261209-192901.js -> inversion_demo 1500 · ...
+  PASS dragging the slider moves replay time | t = 291.7960 ms -> t = 291.8750 ms
+  PASS graph changes with the slider (edges off at the start, red loop at the end) | start [00,00,00] end [11,11,11]
+  PASS Play animates the replay | t = 291.7960 ms -> t = 291.8107 ms (❚❚ Pause)
+  PASS no console errors, exceptions or failed requests | none (7 responses)
+```
+Nothing for Joani to click: the API accepted every call.
+
+## 2026-12-09 - Round 2, step 3: CI mode (exit codes, --fail-on, --json)
+
+- Exit status: 0 clean; 2 when a finding is at or above `--fail-on` (critical | serious | warning | never, default
+  serious, so deadlocks (critical), priority inversions and crashes exit 2, a "no reply" warning alone does not);
+  1 for tool errors. argparse exits 2 on usage errors, which would read as "bug found", so the parser's `error()`
+  now exits 1. Ctrl+C stays 130 (shell convention). `--json` prints `{exitCode, failOn, failing, app, target,
+  method, durationMs, counts, findings}` on stdout and sends the normal output to stderr.
+- `finish()` and `cmd_analyze` now return the analysis; `main()` turns it into the exit status. All new code is below
+  the lines HOW_WE_USE_QNX.md cites (235, 241-250, 702-703: rechecked, unchanged).
+- `scripts/demo.sh` runs the buggy demos on purpose, under `set -e`: it now accepts 2 (`|| [ $? -eq 2 ]`).
+- Found while testing: `run deadlock_demo --json` passed `--json` to the *app* (everything after APP goes to the app,
+  as with `--trace`), so no JSON came out and the exit code was 2 from the default mode. The README now says options go
+  before the app. Those two runs were moved to `.work/gate-runs/`.
+
+Saved runs, offline (`analyze`):
+```
+analyze deadlock_demo-20261209-192849 (+ --kev)          exit=2   [critical] Deadlock: A_client → B_server → C_server → A_client
+analyze deadlock_demo_fixed-20261209-192854              exit=0   no deadlock or priority inversion found
+analyze inversion_demo-20261209-192901                   exit=2   [serious] Priority inversion: H_control (prio 30) ...
+analyze inversion_demo-... --fail-on critical            exit=0
+analyze noreply_demo-...                                 exit=0   [warning] No reply: client waits for server ...
+analyze noreply_demo-... --fail-on warning               exit=2
+analyze nope.jsonl                                       exit=1   error: nope.jsonl not found
+analyze (no RAW)                                         exit=1   error: qnx_doctor.py analyze: the following arguments are required: raw
+```
+On the target:
+```
+$ python3 host/qnx_doctor.py run --json deadlock_demo_fixed > fixed.json; echo "exit $?"
+exit 0          {"exitCode": 0, "failOn": "serious", "failing": 0, ..., "findings": []}
+$ python3 host/qnx_doctor.py run --json deadlock_demo > bug.json; echo "exit $?"
+exit 2          {"exitCode": 2, ..., "counts": {"warning": 0, "serious": 0, "critical": 1},
+                 "findings": [{"severity": "critical", "title": "Deadlock: A_client → B_server → C_server → A_client", ...}]}
+```
+(runs `deadlock_demo_fixed-20261209-201413`, `deadlock_demo-20261209-201418`, sampled, committed as the README example.)
+`tests/test_cli.py` (7 tests, subprocess on saved runs, `--out` to a temp file): deadlock 2, all four fixed demos 0,
+inversion 2, thresholds, tool errors 1 (missing file, unknown option, bad `--fail-on`, unknown command), `--json`
+parses and its text goes to stderr, kernel-traced deadlock 2. First run: 1 failure, the test took the newest
+`deadlock_demo` capture, which was the live session and has no `.kev.gz`; it now takes the newest traced one. Then OK.
+Gate: `scripts/demo.sh --no-open` exit 0 with the buggy demos now exiting 2 inside it (inversion 1758.9 ms; fixed 252.1 ms); `python3 -m unittest discover -s tests`: Ran 50 tests, OK.

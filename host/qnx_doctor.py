@@ -787,6 +787,7 @@ def finish(a, name, raw, label, t=None, app_log=""):
     print(f"report data: {os.path.relpath(a.out)}  (raw capture: runs/{name}-{stamp}.jsonl)")
     if os.path.abspath(a.out) == os.path.join(ROOT, "report", "data.js"):
         print("view it: report/index.html#run=latest  (or pick 'Latest run' in the page's Run menu)")
+    return data
 
 
 def cmd_run(a):
@@ -803,14 +804,14 @@ def cmd_run(a):
     shown = "\n".join(app_lines(app_log))
     if shown:
         print("--- app output on target ---\n" + shown + "\n---", flush=True)
-    finish(a, name, raw, " ".join([name] + a.args), t, app_log)
+    return finish(a, name, raw, " ".join([name] + a.args), t, app_log)
 
 
 def cmd_scan(a):
     t = Target(a.host, a.port, a.user)
     t.check()
     raw, _ = capture(t, a, a.name)
-    finish(a, a.name, raw, f"{a.name} (scan)", t)        # joined late: not a controlled run, see write_index
+    return finish(a, a.name, raw, f"{a.name} (scan)", t)        # joined late: not a controlled run, see write_index
 
 
 LIVE_JS = os.path.join(ROOT, "report", "live.js")
@@ -872,7 +873,7 @@ def cmd_live(a):
     print()
     write_live(name, lines, a, seq + 1, started, done=True)
     app_log = t.run(f"cat {shlex.quote(name)}.log 2>/dev/null; true", check=False)
-    finish(a, name, "".join(lines), " ".join([name] + a.args) + " (live)", t, app_log)   # saved like any run
+    return finish(a, name, "".join(lines), " ".join([name] + a.args) + " (live)", t, app_log)   # saved like any run
 
 
 def cmd_analyze(a):
@@ -898,6 +899,33 @@ def cmd_analyze(a):
     data = analyze(meta, samples, app=a.app, interval=meta.get("interval_ms"), run_label=a.label or a.app, trace=trace)
     write_js(data, a.out)
     summarize(data)
+    return data
+
+
+# ---------------------------------------------------------------- CI mode: exit codes and --json
+
+EXIT_CLEAN, EXIT_ERROR, EXIT_FOUND = 0, 1, 2      # 1 is also what die() and uncaught errors give
+SEVERITY_RANK = {"warning": 1, "serious": 2, "critical": 3}
+
+
+def ci_result(data, fail_on):
+    """Exit code and a JSON summary: EXIT_FOUND when a finding is at or above fail_on ("never" turns that off).
+    The default, serious, catches deadlocks (critical) and priority inversions (serious) but not warnings."""
+    counts = {k: 0 for k in SEVERITY_RANK}
+    for f in data["findings"]:
+        counts[f["severity"]] += 1
+    limit = SEVERITY_RANK.get(fail_on, 99)
+    failing = [f for f in data["findings"] if SEVERITY_RANK[f["severity"]] >= limit]
+    m = data["meta"]
+    return {"exitCode": EXIT_FOUND if failing else EXIT_CLEAN, "failOn": fail_on, "failing": len(failing),
+            "app": m.get("app"), "target": m.get("target"), "method": m.get("method"), "durationMs": m.get("durationMs"),
+            "counts": counts, "findings": data["findings"]}
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):                      # argparse exits 2 on usage errors; 2 means "found bugs" here
+        self.print_usage(sys.stderr)
+        die(f"{self.prog}: {message}", EXIT_ERROR)
 
 
 def add_common(p, suppress=False):
@@ -912,11 +940,16 @@ def add_common(p, suppress=False):
                    help="report data file to write (default report/data.js)")
     p.add_argument("--trace", action="store_true", default=d(False),
                    help="also record a kernel trace with tracelogger for an exact timeline")
+    p.add_argument("--fail-on", choices=["critical", "serious", "warning", "never"], default=d("serious"),
+                   help="exit 2 when a finding is at or above this severity (default serious: deadlocks and "
+                        "priority inversions); exit 0 when clean, 1 on tool errors")
+    p.add_argument("--json", action="store_true", default=d(False),
+                   help="print the findings as JSON on stdout (the usual output goes to stderr)")
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="qnx_doctor.py", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = Parser(prog="qnx_doctor.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+               epilog="exit status: 0 clean, 2 a finding at or above --fail-on, 1 tool error (130 on Ctrl+C)")
     add_common(p)
     sub = p.add_subparsers(dest="cmd", required=True, metavar="COMMAND")
     sp = sub.add_parser("build", help="cross-compile the scanner and samples with qcc")
@@ -951,10 +984,24 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.interval <= 0 or a.samples <= 0:
         p.error("--interval and --samples must be positive")
+    real_stdout = sys.stdout
+    if a.json:
+        sys.stdout = sys.stderr                    # keep stdout for the JSON only
     try:
-        a.fn(a)
+        data = a.fn(a)
     except KeyboardInterrupt:
         die("interrupted", 130)
+    finally:
+        sys.stdout = real_stdout
+    if not isinstance(data, dict) or "findings" not in data:      # build, index
+        return
+    res = ci_result(data, a.fail_on)
+    if a.json:
+        print(json.dumps(res, indent=1, ensure_ascii=False))
+    elif res["failing"]:
+        sys.stdout.flush()
+        print(f"exit status 2: {res['failing']} finding(s) at or above --fail-on {a.fail_on}", file=sys.stderr)
+    sys.exit(res["exitCode"])
 
 
 if __name__ == "__main__":

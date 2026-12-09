@@ -173,6 +173,44 @@ kernel-trace timeline use `run --trace`.
 Every run writes `report/data.js` and keeps the raw data in `runs/` (`.jsonl` scanner capture, `.kev.gz` kernel
 trace, `.js` report data). `runs/index.js` lists them for the report's Run menu.
 
+### Use it in CI
+
+The exit status says whether the app is healthy: **0** clean, **2** a finding at or above `--fail-on` (default
+`serious`: deadlocks are critical, priority inversions serious; a "no reply" warning needs `--fail-on warning`),
+**1** a tool error (target unreachable, bad arguments, ...). `--json` prints the findings as JSON on stdout and moves
+the usual output to stderr. Options go **before** the app name; everything after it is passed to the app.
+The CI machine needs ssh access to a QNX target (for example a self-hosted runner next to the QEMU target).
+
+```
+python3 host/qnx_doctor.py run --json deadlock_demo > findings.json
+status=$?          # 0 clean, 2 deadlock/inversion found, 1 tool error
+[ $status -eq 0 ] || { cat findings.json; exit $status; }
+```
+
+Real runs on the QEMU target (`runs/deadlock_demo_fixed-20261209-201413`, `runs/deadlock_demo-20261209-201418`):
+
+```
+$ python3 host/qnx_doctor.py run --json deadlock_demo_fixed > fixed.json; echo "exit $?"
+exit 0
+$ cat fixed.json
+{ "exitCode": 0, "failOn": "serious", "failing": 0, "app": "deadlock_demo_fixed",
+  "target": "qnxqemu - QNX 8.0.0 - x86pc", "durationMs": 3001,
+  "counts": { "warning": 0, "serious": 0, "critical": 0 }, "findings": [], ... }
+
+$ python3 host/qnx_doctor.py run --json deadlock_demo > bug.json; echo "exit $?"
+exit 2
+$ cat bug.json
+{ "exitCode": 2, "failOn": "serious", "failing": 1, "app": "deadlock_demo",
+  "counts": { "warning": 0, "serious": 0, "critical": 1 },
+  "findings": [ { "severity": "critical",
+                  "title": "Deadlock: A_client → B_server → C_server → A_client",
+                  "detail": "3 threads wait on each other (REPLY, SEND) and none can run again. ...",
+                  "fix": "... make that hop non-blocking (MsgSendPulse instead of MsgSend) ..." } ], ... }
+```
+
+(The JSON is printed indented, one field per line; it is shortened here.) `analyze` gives the same exit codes
+offline on a saved capture, which is how `tests/test_cli.py` checks them.
+
 ## How it works
 
 ```
@@ -263,7 +301,8 @@ before/after view; `python3 host/qnx_doctor.py index` rebuilds it.
   `.js`/`.jsonl`/`.kev.gz` files and run `python3 host/qnx_doctor.py index`.
 - `run` takes a program from `samples/` or a path to any QNX x86_64 binary; arguments after it go to the program.
   For a program that needs its own setup, start it on the target yourself and use `scan NAME`.
-- The tool exits with 0 whenever the analysis ran, also when it found bugs; read the findings, not the exit code.
+- Exit status (see "Use it in CI"): 0 clean, 2 a finding at or above `--fail-on` (default `serious`), 1 tool error.
+  A "no reply" warning alone exits 0 unless you pass `--fail-on warning`.
 - The Run menu and before/after view show the host's local time from the run's file name. The target's own clock
   (`meta.capturedAt`) was about 5 minutes off in our QEMU guest.
 - **A wait already running when the capture begins** (typical for `scan`) is clamped to time 0 in the trace. For mutex
