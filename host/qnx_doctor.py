@@ -8,8 +8,8 @@ data file (report/data.js) used by report/index.html.
 Python 3 standard library only. Commands:
 
   build                     cross-compile scanner and samples with qcc (needs qnxsdp-env.sh sourced)
-  run APP [ARGS...]         copy APP (from samples/) + scanner to the target, start APP, sample it,
-                            stop it, analyze, write the report
+  run APP [ARGS...]         copy APP (a name in samples/ or a path to a QNX binary) + scanner to the
+                            target, start APP, sample it, stop it, analyze, write the report
   scan NAME                 sample an app that is already running on the target (by process name)
   analyze RAW.jsonl         analyze a saved scanner capture offline (--kev FILE.kev[.gz] for the trace)
 
@@ -33,11 +33,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCANNER = os.path.join(ROOT, "scanner", "qnx_doctor_scan")
 RUNS = os.path.join(ROOT, "runs")
 
-# QNX state name (sys/states.h) -> report state (run | ready | reply | mutex | idle)
+# QNX state name (sys/states.h) -> report state (run | ready | send | reply | mutex | idle)
 STATE_MAP = {"RUNNING": "run", "READY": "ready", "SEND": "send", "REPLY": "reply", "MUTEX": "mutex"}
 BLOCKED_STATES = ("send", "reply", "mutex")
 WORK = os.path.join(ROOT, ".work")                 # scratch files, gitignored
-BLOCKING = {"SEND", "REPLY", "MUTEX", "JOIN"}
+NO_REPLY_MS = 1000          # REPLY-blocked this long on a server whose threads all wait in RECEIVE -> warning
 
 
 # ---------------------------------------------------------------- target access
@@ -107,7 +107,11 @@ def parse(lines):
         line = line.strip()
         if not line.startswith("{"):
             continue
-        rec = json.loads(line)
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:              # e.g. the last line of a capture cut off by a dropped ssh link
+            print(f"warning: skipping a malformed scanner line: {line[:80]}", file=sys.stderr)
+            continue
         typ = rec.get("type")
         if typ == "meta":
             meta = rec
@@ -307,7 +311,7 @@ def trace_timeline(tr, keys, base, end_ms):
 
 def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
     if not samples:
-        sys.exit("no samples in capture")
+        die("no samples in capture")
     if app:                                           # exact process-name match
         samples = [(t, {k: v for k, v in s.items() if v["proc"] == app}) for t, s in samples]
     interval = interval or meta.get("interval_ms") or 0
@@ -315,7 +319,7 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
     if trace:
         cyc = meta.get("_cycles") or []
         if not cyc or None in cyc:
-            sys.exit("scanner capture has no cycle counts (needs qnx_doctor_scan >= 0.4) for --trace")
+            die("scanner capture has no cycle counts (needs qnx_doctor_scan >= 0.4) for --trace")
         cyc0 = cyc[0]                                  # time 0 = first sample, same rdtsc clock as the trace
         samples = [((c - cyc0) * 1000.0 / trace["cps"], s) for c, (_, s) in zip(cyc, samples)]
     last_t = samples[-1][0]
@@ -391,14 +395,28 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
     first_dead = None
     last_sample = samples[-1][1]
 
-    # deadlocks: look at every sample, report the first one where a knot appears
+    # deadlocks: a knot must show up in two consecutive samples. The scanner reads threads one after another,
+    # so a single sample is not an atomic snapshot and could show a cycle that never existed; a real deadlock
+    # never clears, so it is always in the next sample too. (A one-sample capture is taken as is.)
+    per_sample = []
     for t_ms, s in samples:
         e = edges_for(s)
-        knots = deadlocks({tid_key(t) for t in s.values()}, e)
-        if knots and first_dead is None:
-            first_dead = (t_ms, s, e, knots)
-    final_edges = edges_for(last_sample)
-    final_knots = deadlocks({tid_key(t) for t in last_sample.values()}, final_edges)
+        per_sample.append((t_ms, s, e, deadlocks({tid_key(t) for t in s.values()}, e)))
+
+    def confirmed(i):
+        if len(per_sample) == 1:
+            return per_sample[0][3]
+        nxt = per_sample[i + 1][3] if i + 1 < len(per_sample) else []
+        prv = per_sample[i - 1][3] if i > 0 else []
+        return [k for k in per_sample[i][3] if k in nxt or k in prv]
+
+    for i, (t_ms, s, e, _) in enumerate(per_sample):
+        ks = confirmed(i)
+        if ks:
+            first_dead = (t_ms, s, e, ks)
+            break
+    final_edges = per_sample[-1][2]
+    final_knots = confirmed(len(per_sample) - 1)
     graph_t, graph_sample, graph_edges, graph_knots = (last_t, last_sample, final_edges, final_knots)
     if first_dead and not final_knots:                # app went away; still show the deadlock
         graph_t, graph_sample, graph_edges, graph_knots = first_dead
@@ -459,6 +477,30 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
                 "detail": f"{names[a]} is {t['state_name']}-blocked on {names[b]}, which is part of the deadlock, "
                           f"for {t.get('blocked_ns', 0) / 1e6:.0f} ms so far.",
                 "fix": "Fixing the deadlock above clears this one too."})
+
+    # a client REPLY-blocked on a server whose threads are all back in RECEIVE: the server took the message and
+    # never replied (lost rcvid, missing MsgReply on an error path). No edge exists for this, so check it here.
+    no_reply = {}
+    for t_ms, s in samples:
+        by_pid = {}
+        for th in s.values():
+            by_pid.setdefault(th["pid"], []).append(th)
+        for th in s.values():
+            w = th.get("wait", {})
+            server = by_pid.get(w.get("pid")) if th["state_name"] == "REPLY" and w.get("pid") != 1 else None
+            if server and all(x["state_name"] == "RECEIVE" for x in server) \
+                    and th.get("blocked_ns", 0) / 1e6 >= NO_REPLY_MS:
+                no_reply[tid_key(th)] = (th, server[0])
+    for k, (th, srv) in no_reply.items():
+        findings.append({
+            "severity": "warning",
+            "title": f"No reply: {names[k]} waits for {names.get(tid_key(srv), srv['proc'])} (pid {srv['pid']}), "
+                     "which is idle in MsgReceive",
+            "detail": f"{names[k]} has been REPLY-blocked on pid {srv['pid']} for {th['blocked_ns'] / 1e6:.0f} ms, but every "
+                      f"thread of pid {srv['pid']} is waiting in MsgReceive. The server received the message and has not "
+                      "replied, and nothing in it is working on it.",
+            "fix": "Check the server's error paths: every MsgReceive that returns a rcvid needs a MsgReply or "
+                   "MsgError, also when the request fails."})
 
     # priority inversion: a mutex waiter outranks the owner and the owner was not boosted
     inv = {}
@@ -592,7 +634,7 @@ def write_index():
         m = data["meta"]
         app = m["app"].split()[0]
         entries.append({
-            "file": os.path.basename(js), "app": m["app"], "demo": app.replace("_fixed", ""),
+            "file": os.path.basename(js), "app": m["app"], "demo": app.removesuffix("_fixed"),
             "fixed": app.endswith("_fixed"), "traced": m.get("method", "").startswith("kernel trace"),
             "capturedAt": m.get("capturedAt"), "durationMs": m["durationMs"], "method": m.get("method", ""),
             "appResult": [l for l in m.get("appOutput", []) if l.startswith("RESULT")],

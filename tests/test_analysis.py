@@ -183,6 +183,44 @@ class SavedRuns(unittest.TestCase):
                 self.assertLess(a, b)
 
 
+class SnapshotRules(unittest.TestCase):
+    def _cycle(self):
+        return sample(thread(10, 1, "REPLY", wait={"kind": "reply", "nd": 0, "pid": 20, "chid": 1}),
+                      thread(20, 1, "SEND", wait={"kind": "send", "nd": 0, "pid": 10, "chid": 1}))
+
+    def _free(self):
+        return sample(thread(10, 1, "RUNNING"), thread(20, 1, "RECEIVE", wait={"kind": "receive", "chid": 1}))
+
+    def test_cycle_in_one_sample_only_is_not_reported(self):
+        # a torn snapshot: the next sample shows both threads free again
+        d = q.analyze({"interval_ms": 50}, [(0.0, self._free()), (50.0, self._cycle()), (100.0, self._free())], app="app")
+        self.assertEqual(d["findings"], [])
+
+    def test_cycle_in_two_samples_is_reported(self):
+        d = q.analyze({"interval_ms": 50}, [(0.0, self._free()), (50.0, self._cycle()), (100.0, self._cycle())], app="app")
+        self.assertEqual([f["severity"] for f in d["findings"]], ["critical"])
+
+    def test_reply_to_idle_server_is_a_no_reply_warning(self):
+        s = sample(thread(10, 1, "REPLY", name="client", blocked_ns=2_000_000_000,
+                          wait={"kind": "reply", "nd": 0, "pid": 20, "chid": 1}),
+                   thread(20, 1, "RECEIVE", name="server", wait={"kind": "receive", "chid": 1}))
+        d = q.analyze({"interval_ms": 50}, [(0.0, s)], app="app")
+        self.assertEqual(len(d["findings"]), 1)
+        self.assertTrue(d["findings"][0]["title"].startswith("No reply: client waits for server (pid 20)"))
+
+    def test_short_reply_wait_is_not_a_warning(self):
+        s = sample(thread(10, 1, "REPLY", blocked_ns=5_000_000, wait={"kind": "reply", "nd": 0, "pid": 20, "chid": 1}),
+                   thread(20, 1, "RECEIVE", wait={"kind": "receive", "chid": 1}))
+        self.assertEqual(q.analyze({"interval_ms": 50}, [(0.0, s)], app="app")["findings"], [])
+
+    def test_saved_noreply_runs(self):
+        d = q.analyze(*load_run("noreply_demo-20261209-030854.jsonl"), app="noreply_demo")
+        self.assertEqual([f["severity"] for f in d["findings"]], ["warning"])
+        self.assertIn("client", d["findings"][0]["title"])
+        d = q.analyze(*load_run("noreply_demo_fixed-20261209-030901.jsonl"), app="noreply_demo_fixed")
+        self.assertEqual(d["findings"], [])
+
+
 @unittest.skipUnless(q.find_traceprinter(), "traceprinter (QNX SDP) not available")
 class SavedTrace(unittest.TestCase):
     def test_inversion_trace_matches_the_apps_own_measurement(self):

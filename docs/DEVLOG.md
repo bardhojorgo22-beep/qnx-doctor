@@ -433,3 +433,35 @@ fails when `slay` kills the processes, and it is killed while printing the error
 wrapper reporting the `slay`). The "note: inversion_demo exited about 1750 ms into the capture" line is the normal exit.
 Open question for review: the fixed runs' "longest block" (71.3 ms for A_client on REPLY) includes REPLY waits on any
 server, e.g. the filesystem when printf writes the log file, not only waits on B.
+
+## 2026-12-09 - Review pass 1 (host tool)
+
+Reread `host/qnx_doctor.py` end to end. Found and fixed:
+1. **Possible false deadlocks.** One scanner sample is not atomic (threads are read one after another), so a single sample
+   could show a cycle that never existed. A knot must now appear in two consecutive samples (a one-sample capture is taken
+   as is). All 29 saved runs keep their verdicts (re-analyzed from raw data: every buggy run still critical/serious, every
+   fixed run still 0 findings). New tests: cycle in one sample only → no finding; in two samples → critical.
+2. **Missed bug class: server that never replies.** A client REPLY-blocked on a server whose threads are all back in
+   RECEIVE produced no edge and no finding. Now a warning after 1 s. New sample pair `samples/noreply_demo*.c`
+   (`MsgError`, sys/neutrino.h:807). On the target:
+   ```
+   $ python3 host/qnx_doctor.py run --trace noreply_demo
+   [client] request 21 -> 42
+   [server] request -1 is invalid
+     [warning] client never got a reply from server's process        (title reworded afterwards, see below)
+   $ python3 host/qnx_doctor.py run --trace noreply_demo_fixed
+   [client] request -1 failed: Invalid argument
+   [client] request 5 -> 10
+     no deadlock or priority inversion found
+   ```
+   Title now: "No reply: client waits for server (pid N), which is idle in MsgReceive". Tests on synthetic data (1 s threshold)
+   and on both saved runs.
+3. `parse()` crashed on a truncated JSON line (dropped ssh link); now skips it with a warning.
+4. `analyze()` used bare `sys.exit` for two errors; now `die()` like the rest. Stale state-list comment, unused
+   `BLOCKING` constant, and the module docstring for `run` fixed. `demo` key uses `removesuffix("_fixed")` instead of
+   `replace` (an app called `my_fixed_srv` would have been mangled).
+5. README limitations were missing: `run`/`scan` only capture processes named like the app, so a deadlock through
+   another server process is not found; "longest block" counts short filesystem REPLY waits too (why the fixed
+   deadlock_demo shows 71.3 ms). Both added. Results table has the noreply row.
+
+`python3 -m unittest discover -s tests` → `Ran 28 tests ... OK`.

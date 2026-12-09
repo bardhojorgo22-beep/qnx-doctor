@@ -9684,7 +9684,7 @@ window.QNX_DOCTOR_DATA = {
  "findings": [
   {
    "severity": "serious",
-   "title": "Priority inversion: H_control (prio 30) waited ≥1718 ms on L_logger (prio 10)",
+   "title": "Priority inversion: H_control (prio 30) waited 1753 ms on L_logger (prio 10)",
    "detail": "H_control is blocked on a mutex held by L_logger, whose priority stayed at 10 (not boosted), so it is READY instead of running. Meanwhile M_hog (prio 20) kept the CPU. Seen in samples from 101 to 1751 ms; the kernel reported H_control blocked for 1718 ms. Kernel trace: H_control was blocked on the mutex from 39.3 to 1792.0 ms (1752.7 ms); in that time L_logger ran for only 233.8 ms, M_hog ran for 1695.3 ms.",
    "fix": "Create the mutex with pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT) (the QNX default) so the holder runs at the waiter's priority."
   }

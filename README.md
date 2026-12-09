@@ -49,6 +49,7 @@ Measured results from the final from-scratch run (QNX 8.0 in QEMU, kernel trace;
 | `deadlock_demo` | 3 processes in a SEND/REPLY cycle | critical deadlock; A_client blocked ≥ 3,210 ms, never recovers | no findings |
 | `inversion_demo 1500` | mutex without priority inheritance | serious inversion; H_control blocked 1,756 ms (the app itself measured 1,755.7 ms) | no findings; 253 ms (app: 252.9 ms) |
 | `mutex_deadlock_demo` | two mutexes locked in opposite order | critical deadlock T1_transfer ⇄ T2_report; blocked ≥ 3,401 ms | no findings |
+| `noreply_demo` | server skips `MsgReply` on an error path | warning: "No reply: client waits for server (pid …), which is idle in MsgReceive" | no findings; client gets `EINVAL` |
 
 ## Tested environment
 
@@ -144,7 +145,10 @@ word from the process memory (`/proc/<pid>/as`) and matches it to the owning thr
 **Wait-for graph and deadlocks** (`host/qnx_doctor.py`). Edges: SEND/REPLY → the server process's busy threads,
 MUTEX → the owner thread, JOIN → the joined thread. A deadlock is a strongly connected component of that graph
 with no edge leaving it: every thread in it waits only on threads in it, so none can run again.
+A cycle has to be present in two consecutive samples before it is reported, because one sample is not an atomic
+snapshot (the scanner reads the threads one after another) and a real deadlock never clears.
 Priority inversion: a thread blocked on a mutex whose owner runs at a lower priority (not boosted) and is not running.
+No reply: a thread REPLY-blocked for over a second on a server whose threads are all back in `MsgReceive`.
 
 **Kernel tracing.** With `--trace`, the tool starts `tracelogger -w -s <seconds> -F1 -F2` on the target
 (wide events; kernel-call and interrupt classes off to keep the file small), runs the app, copies the `.kev` back
@@ -172,6 +176,12 @@ who owns a mutex, so the graph still comes from the scanner. If tracing fails, t
 - **Inversion detection covers mutexes only.** Message passing has priority inheritance in QNX by default and is
   not checked; semaphores have no owner to check.
 - Waits on procnto (pid 1) and on other nodes (Qnet) are not drawn as edges.
+- **`run` and `scan` only capture processes named like the app** (the scanner's `-n` filter). A wait on some other
+  server process (for example a resource manager the app calls) has no edge, so a deadlock that runs through a
+  process with a different name is not found. The scanner itself can scan the whole system
+  (`qnx_doctor_scan` without `-n`), but the host tool does not offer that yet.
+- The "longest block" numbers in the before/after view count any SEND/REPLY wait, also short ones on the filesystem
+  when the program writes its log, so a fixed run still shows tens of milliseconds.
 - **Needs root on the target** (passwordless `sudo`, as on the QEMU image) to read other processes' memory and to
   run `tracelogger`. Without it, mutex owners are missing and `--trace` falls back to sampling.
 - **Traces are large:** about 5 MB per 3 seconds (1.3 MB gzipped) with kernel calls and interrupts filtered out.

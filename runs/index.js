@@ -275,7 +275,7 @@ window.QNX_DOCTOR_RUNS = [
    "warning": 0
   },
   "titles": [
-   "Priority inversion: H_control (prio 30) waited ≥1718 ms on L_logger (prio 10)"
+   "Priority inversion: H_control (prio 30) waited 1753 ms on L_logger (prio 10)"
   ],
   "longestBlock": {
    "thread": "H_control",
@@ -302,7 +302,7 @@ window.QNX_DOCTOR_RUNS = [
    "warning": 0
   },
   "titles": [
-   "Priority inversion: H_control (prio 30) waited ≥1720 ms on L_logger (prio 10)"
+   "Priority inversion: H_control (prio 30) waited 1754 ms on L_logger (prio 10)"
   ],
   "longestBlock": {
    "thread": "H_control",
@@ -329,7 +329,7 @@ window.QNX_DOCTOR_RUNS = [
    "warning": 0
   },
   "titles": [
-   "Priority inversion: H_control (prio 30) waited ≥1517 ms on L_logger (prio 10)"
+   "Priority inversion: H_control (prio 30) waited 1753 ms on L_logger (prio 10)"
   ],
   "longestBlock": {
    "thread": "H_control",
@@ -658,5 +658,47 @@ window.QNX_DOCTOR_RUNS = [
    "state": "mutex",
    "stillBlockedAtEnd": false
   }
+ },
+ {
+  "file": "noreply_demo-20261209-030854.js",
+  "app": "noreply_demo",
+  "demo": "noreply_demo",
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796782466,
+  "durationMs": 3476,
+  "method": "kernel trace (tracelogger, 136796 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 1
+  },
+  "titles": [
+   "No reply: client waits for server (pid 22233123), which is idle in MsgReceive"
+  ],
+  "longestBlock": {
+   "thread": "client",
+   "ms": 3475.8,
+   "state": "reply",
+   "stillBlockedAtEnd": true
+  }
+ },
+ {
+  "file": "noreply_demo_fixed-20261209-030901.js",
+  "app": "noreply_demo_fixed",
+  "demo": "noreply_demo",
+  "fixed": true,
+  "traced": true,
+  "capturedAt": 1796782472,
+  "durationMs": 3491,
+  "method": "kernel trace (tracelogger, 142374 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 0,
+   "serious": 0,
+   "warning": 0
+  },
+  "titles": []
  }
 ];
