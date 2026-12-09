@@ -43,13 +43,20 @@ window.QNX_DOCTOR_DATA = {
    ]
   ]
  },
- "waitFor": [],
+ "waitFor": [
+  {
+   "from": "p22229025t1",
+   "to": "p22233123t1",
+   "kind": "REPLY",
+   "cycle": false
+  }
+ ],
  "annotations": [],
  "findings": [
   {
    "severity": "warning",
    "title": "No reply: client waits for server (pid 22233123), which is idle in MsgReceive",
-   "detail": "client has been REPLY-blocked on pid 22233123 for 2961 ms, but every thread of pid 22233123 is waiting in MsgReceive. The server received the message and has not replied, and nothing in it is working on it.",
+   "detail": "client was REPLY-blocked on pid 22233123 for 3476 ms (kernel trace, still blocked at the end of the capture), but every thread of pid 22233123 is waiting in MsgReceive. The server received the message and has not replied, and nothing in it is working on it.",
    "fix": "Check the server's error paths: every MsgReceive that returns a rcvid needs a MsgReply or MsgError, also when the request fails."
   }
  ]

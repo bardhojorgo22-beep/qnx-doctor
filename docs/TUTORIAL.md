@@ -61,6 +61,8 @@ qcc samples/inversion_demo.c
 qcc samples/inversion_demo_fixed.c
 qcc samples/mutex_deadlock_demo.c
 qcc samples/mutex_deadlock_demo_fixed.c
+qcc samples/noreply_demo.c
+qcc samples/noreply_demo_fixed.c
 ```
 
 ## 4. Run the buggy program
@@ -152,10 +154,10 @@ python3 host/qnx_doctor.py run --trace inversion_demo_fixed 1500
 ```
 
 ```
-RESULT inversion_demo: high-priority thread waited 1754.0 ms for the mutex
-  [serious] Priority inversion: H_control (prio 30) waited ≥1720 ms on L_logger (prio 10)
+RESULT inversion_demo: high-priority thread waited 1755.7 ms for the mutex
+  [serious] Priority inversion: H_control (prio 30) waited 1756 ms on L_logger (prio 10)
 ...
-RESULT inversion_demo_fixed: high-priority thread waited 252.1 ms for the mutex
+RESULT inversion_demo_fixed: high-priority thread waited 252.9 ms for the mutex
   no deadlock or priority inversion found
 ```
 

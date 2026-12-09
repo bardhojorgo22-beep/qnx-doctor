@@ -490,13 +490,17 @@ def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
             server = by_pid.get(w.get("pid")) if th["state_name"] == "REPLY" and w.get("pid") != 1 else None
             if server and all(x["state_name"] == "RECEIVE" for x in server) \
                     and th.get("blocked_ns", 0) / 1e6 >= NO_REPLY_MS:
-                no_reply[tid_key(th)] = (th, server[0])
-    for k, (th, srv) in no_reply.items():
+                no_reply[tid_key(th)] = (th, server[0], t_ms)
+    for k, (th, srv, t_ms) in no_reply.items():
+        seg = trace_block(k, "reply", t_ms) if trace else None
+        how_long = (f"for {seg[1] - seg[0]:.0f} ms (kernel trace, {'still blocked at the end of the capture' if seg[1] >= end_ms - 1e-6 else 'then released'})"
+                    if seg else f"for {th['blocked_ns'] / 1e6:.0f} ms at the last sample ({t_ms:.0f} ms)")
+        wait_for.setdefault((k, tid_key(srv)), {"from": k, "to": tid_key(srv), "kind": "REPLY", "cycle": False})
         findings.append({
             "severity": "warning",
             "title": f"No reply: {names[k]} waits for {names.get(tid_key(srv), srv['proc'])} (pid {srv['pid']}), "
                      "which is idle in MsgReceive",
-            "detail": f"{names[k]} has been REPLY-blocked on pid {srv['pid']} for {th['blocked_ns'] / 1e6:.0f} ms, but every "
+            "detail": f"{names[k]} was REPLY-blocked on pid {srv['pid']} {how_long}, but every "
                       f"thread of pid {srv['pid']} is waiting in MsgReceive. The server received the message and has not "
                       "replied, and nothing in it is working on it.",
             "fix": "Check the server's error paths: every MsgReceive that returns a rcvid needs a MsgReply or "
@@ -633,7 +637,9 @@ def write_index():
         data = json.loads(txt[txt.index("=") + 1:].strip().rstrip(";"))
         m = data["meta"]
         app = m["app"].split()[0]
+        stamp = re.search(r"-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d\.js$", js)   # host local time of the capture
         entries.append({
+            "when": "{}-{}-{} {}:{}".format(*stamp.groups()) if stamp else None,
             "file": os.path.basename(js), "app": m["app"], "demo": app.removesuffix("_fixed"),
             "fixed": app.endswith("_fixed"), "traced": m.get("method", "").startswith("kernel trace"),
             "capturedAt": m.get("capturedAt"), "durationMs": m["durationMs"], "method": m.get("method", ""),

@@ -75,7 +75,7 @@
   .ba .note { font-size:12px; color:var(--ink2); margin:2px 0; }
   .ba code { font-size:11px; }
   .demo { border-top:1px solid var(--grid); padding-top:14px; margin-top:14px; }
-  .demo:first-of-type { border-top:0; margin-top:0; padding-top:0; }
+  .demo:first-of-type { border-top:0; margin-top:10px; padding-top:0; }
   .headline { font-size:14px; margin:0 0 6px; }
   @media (max-width: 640px) { .ba { grid-template-columns: 1fr; } }
 </style>
@@ -446,6 +446,7 @@
   var RUNS = window.QNX_DOCTOR_RUNS || [];
   var sel = document.getElementById("runSel");
   function when(e) {
+    if (e.when) return e.when;                 // host time, from the run's file name
     if (!e.capturedAt) return "";
     var d = new Date(e.capturedAt * 1000);
     return d.toISOString().slice(0, 16).replace("T", " ");
@@ -500,7 +501,7 @@
         var lb = e.longestBlock;
         h("div", lb ? (lb.stillBlockedAtEnd ? "≥ " : "") + fmt(lb.ms) + " ms" : "0 ms", s, "big");
         h("div", lb ? "longest block: " + lb.thread + " on " + (byKey[lb.state] || byKey.idle).label.replace("Blocked on ", "") +
-          (lb.stillBlockedAtEnd ? ", still blocked when the capture ended" : "") : "no thread blocked on the app", s, "note");
+          (lb.stillBlockedAtEnd ? ", still blocked when the capture ended" : "") : "no SEND, REPLY or mutex wait seen during the capture", s, "note");
         var f = e.findings, n = f.critical + f.serious + f.warning;
         var fr = h("div", null, s, "note");
         h("span", n ? (f.critical ? "■ " + f.critical + " critical " : "") + (f.serious ? "▲ " + f.serious + " serious " : "") +

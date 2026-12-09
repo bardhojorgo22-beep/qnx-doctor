@@ -465,3 +465,35 @@ Reread `host/qnx_doctor.py` end to end. Found and fixed:
    deadlock_demo shows 71.3 ms). Both added. Results table has the noreply row.
 
 `python3 -m unittest discover -s tests` → `Ran 28 tests ... OK`.
+
+## 2026-12-09 - Review pass 2 (report page, tutorial, README)
+
+1. **Run menu click path tested for real.** Before, only `#run=` URLs had been tested. Now: `python3 -m http.server`
+   on 127.0.0.1 plus a test page (`.work/t/dd.html`, not committed) that loads the report in an iframe, sets the `<select>` and
+   dispatches `change`, then headless Chrome `--dump-dom`:
+   ```
+   initial: noreply_demo_fixed · qnxqemu - QNX 8.0.0 - x86pc · 3,491 ms captured
+   after change to noreply_demo-20261209-030854.js: hash=#run=noreply_demo-20261209-030854.js
+   meta: noreply_demo · qnxqemu - QNX 8.0.0 - x86pc · 3,476 ms captured
+   findings: ● WARNING No reply: client waits for server (pid 22233123), which is idle in MsgReceive ...
+   options: 30, first after latest: noreply_demo_fixed · 2026-12-09 03:09 · kernel trace
+   ```
+2. **Wrong times in the Run menu.** They were the target's clock shown as UTC: a run saved at 03:06 (host, CET) showed
+   "02:11". The guest clock is about 5 minutes off; `date` is not in the guest image (`bash: date: command not found`), so
+   the offset is estimated from that example. `runs/index.js` now has `when`, the host local time from the file name,
+   and the page shows that.
+3. **noreply report contradicted itself.** The finding said "2961 ms" (procfs, at the last sample) while the timeline showed
+   3,476 ms; the wait-for graph said "no thread was blocked on another thread". Now the finding uses the trace length
+   ("for 3476 ms (kernel trace, still blocked at the end of the capture)") or says "at the last sample (T ms)", and
+   the wait is drawn as a non-cycle REPLY edge client → server (it can never form a knot: the idle server has no
+   outgoing edge). Screenshot checked.
+4. Before/after card for a run with no blocking said "0 ms / no thread blocked on the app". Now: "no SEND, REPLY or
+   mutex wait seen during the capture". Spacing between the intro and the first demo fixed.
+5. TUTORIAL: the inversion output was from an older version ("waited ≥1720 ms"); replaced with the final run's real
+   output (1756 ms; app 1755.7 / 252.9 ms). Build output now lists the noreply samples. The tooltip text it quotes
+   (`L_logger at prio 30 (base 10)`) checked against index.html:314.
+6. README had no description of the data format; added "Report data format" with the three additions to the original
+   schema (`send` state, optional prio as 4th timeline value, optional meta/thread fields). The mock-up's header comment
+   (`report/sample-data.js`) still said the scanner would overwrite it; fixed.
+
+Tests: `Ran 28 tests ... OK`.

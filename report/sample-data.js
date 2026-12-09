@@ -1,5 +1,5 @@
 // SAMPLE DATA - placeholder so the report page can be designed before the scanner exists.
-// The real QNX Doctor scanner will overwrite this file with measurements from a QNX target.
+// Not loaded by the report page; kept for reference. Real runs are in report/data.js and runs/.
 window.QNX_DOCTOR_DATA = {
   meta: {
     sample: true,

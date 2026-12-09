@@ -159,6 +159,25 @@ and how long the high-priority thread waited during an inversion and who ran mea
 who owns a mutex, so the graph still comes from the scanner. If tracing fails, the tool says so and uses the
 50 ms samples for the timeline.
 
+## Report data format
+
+`report/data.js` and every `runs/*.js` file set `window.QNX_DOCTOR_DATA` to one object:
+
+```
+meta:        {sample, app, target, durationMs, method, capturedAt, appOutput}   sample is false for every real run
+threads:     [{id, name, prio, waitsOn?}]           waitsOn:"procnto" marks threads that only wait on the kernel
+timeline:    {threadId: [[startMs, endMs, state, prio?], ...]}
+             state: run | ready | send | reply | mutex | idle; prio (4th value) only in kernel-traced runs
+waitFor:     [{from, to, kind, cycle}]              kind: SEND | REPLY | MUTEX | JOIN
+annotations: [{type:"point", t, label, severity} | {type:"span", t0, t1, label, severity}]
+findings:    [{severity: critical|serious|warning, title, detail, fix}]
+```
+
+This is the schema of the original mock-up (`report/sample-data.js`, `meta.sample: true`) with three
+additions: the `send` state (SEND-blocked threads used to be drawn as REPLY), the optional 4th timeline value and
+the optional `meta` and `threads` fields. `runs/index.js` lists the saved runs for the Run menu and the
+before/after view; `python3 host/qnx_doctor.py index` rebuilds it.
+
 ## Limitations
 
 - **Tested only on QNX 8.0 x86_64 in QEMU** (see the table). Not tried on aarch64 or real hardware.
