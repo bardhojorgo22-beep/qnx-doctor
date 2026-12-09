@@ -143,7 +143,9 @@ threads running jobs and going back to idle.
 ## 8. Compare before and after
 
 Scroll to **Before and after the fix**. For `deadlock_demo` it shows the longest block in each run, for example
-`A_client blocked ≥ 3,167 ms (never recovered) → 0.10 ms after the fix`. Use the **Run** menu at the top, or
+`A_client blocked ≥ 3,167 ms (never recovered) → 0.10 ms after the fix`. The "after" number changes from run to
+run (0.1 to 71.3 ms in our saved runs): it is the longest normal wait, often A waiting a moment for the filesystem
+while it writes its log, not a wait on another demo thread. Use the **Run** menu at the top, or
 **Open this run**, to switch between any saved runs in `runs/`.
 
 ## Bonus: priority inversion

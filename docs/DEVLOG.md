@@ -615,3 +615,17 @@ against this list of what the repo provides, as far as CLAUDE.md describes the r
 - demo video under 3 min on YouTube: plan in `docs/VIDEO.md`; recording and upload are yours.
 - deadline Dec 15 2026, 2pm EST (8pm Tirana).
 Anything in the live rules beyond this (text fields, screenshots, team info, AI-use disclosure) has not been checked.
+
+## 2026-12-09 - Review pass 9 (tutorial step 8)
+
+Step 8 quoted "→ 0.10 ms after the fix" as if fixed. Across saved runs the fixed deadlock_demo's longest block is
+`[0.1, 0.1, 0.1, 34.4, 71.3]` ms (from runs/index.js), so the text now gives that range and the reason. The reason was
+checked, not assumed. In `runs/deadlock_demo_fixed-20261209-030616.jsonl`, A_client's only non-app wait is
+`REPLY` on pid 32773 (2 samples), and on the target:
+```
+$ ssh qnx 'sudo -n pidin -p 32773 -F "%a %N"'
+   32773 devb-eide
+```
+devb-eide is the disk/filesystem driver, so the 71.3 ms is A waiting for a write to finish. That is normal, not
+a wait on another demo thread. (Without sudo, `pidin -p` fails with "introspection_get_proc_info() failed:
+Operation not permitted".)
