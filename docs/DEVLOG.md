@@ -290,3 +290,36 @@ Not verified: the step-1 boot command (QEMU was already running in Joani's termi
 /usr/bin/ssh-copy-id). `explorer.exe "$(wslpath -w report/index.html)"` ran with exit code 1, which explorer.exe always
 returns; whether the browser window opened I could not see. With a stripped PATH it was "command not found", so it
 relies on WSL adding the Windows folders to PATH (the default).
+
+## 2026-12-09 - scripts/demo.sh (one-command demo)
+
+Sources the SDP env itself, checks ssh to the target, builds, runs deadlock_demo, deadlock_demo_fixed,
+inversion_demo 1500 and inversion_demo_fixed 1500 with `--trace`, then opens report/index.html (explorer.exe in WSL,
+xdg-open elsewhere, `--no-open` to skip).
+
+First test from a fresh login shell in `~` failed:
+```
+=== Checking the QNX target at qnxuser@/home/hp/qnx800/host/linux/x86_64:2222
+ssh: Could not resolve hostname /home/hp/qnx800/host/linux/x86_64: Name or service not known
+```
+`qnxsdp-env.sh` sets `QNX_HOST` (the SDP host-tools folder), which overwrote the script's own `QNX_HOST`. Renamed to
+`TARGET_HOST/TARGET_PORT/TARGET_USER`. Second run (`cd ~ && bash -lc '~/qnx-doctor-repo/scripts/demo.sh --no-open'`):
+```
+=== Checking the QNX target at qnxuser@localhost:2222
+QNX qnxqemu 8.0.0 2026/06/05-16:26:03EDT x86pc x86_64
+=== Building scanner and samples (qcc -Vgcc_ntox86_64)          (7 x qcc)
+=== Running deadlock_demo (buggy) with a kernel trace
+  [critical] Deadlock: A_client → B_server → C_server → A_client
+=== Running deadlock_demo_fixed (fixed) with a kernel trace
+  no deadlock or priority inversion found
+=== Running inversion_demo 1500 (buggy) with a kernel trace
+RESULT inversion_demo: high-priority thread waited 1753.2 ms for the mutex
+  [serious] Priority inversion: H_control (prio 30) waited ≥1517 ms on L_logger (prio 10)
+=== Running inversion_demo_fixed 1500 (fixed) with a kernel trace
+RESULT inversion_demo_fixed: high-priority thread waited 252.9 ms for the mutex
+  no deadlock or priority inversion found
+=== Done. Report: /home/hp/qnx-doctor-repo/report/index.html
+```
+Unreachable target (`TARGET_PORT=2299`): prints `error: cannot reach the target without a password.` plus what to do, exit 1.
+The open step was not re-run here (it would pop a window on Joani's desktop); it is the same explorer.exe command as in the tutorial.
+Found: the inversion finding's title used the last procfs sample (≥1517 ms) while the trace measured 1753 ms. To fix in the robustness pass.
