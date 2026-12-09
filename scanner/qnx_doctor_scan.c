@@ -14,7 +14,10 @@
  *                     blocked.connect{nd,pid,coid,chid}, blocked.channel.chid,
  *                     blocked.sync{id,sync}, blocked.join.tid, nsec_since_block
  *   sys/target_nto.h:262 struct _sync { __count; __owner }  (owner = tid for mutexes)
- *   sys/target_nto.h:551 _NTO_SYNC_WAITING (top bit of __owner)
+ *   sys/target_nto.h:552 _NTO_SYNC_OWNER_MASK; the owner word is the owning thread's
+ *                     __tls()->__owner (sys/inline_mutex.h:65,102), read from each thread's
+ *                     TLS (struct _thread_local_storage, sys/storage.h:52-60), found just below
+ *                     debug_thread_t.tls by matching its __pid/__tid fields
  *   sys/states.h      STATE_* values
  *
  * Usage: qnx_doctor_scan [-p pid] [-n name-substring]
@@ -34,6 +37,7 @@
 #include <sys/neutrino.h>
 #include <sys/states.h>
 #include <sys/utsname.h>
+#include <sys/storage.h>
 
 static const char *state_name(unsigned s)
 {
@@ -120,20 +124,39 @@ static void thread_name(int ctl, unsigned tid, char *out, size_t len)
     }
 }
 
-/* Read the mutex owner word (struct _sync.__owner) from the process address space. */
-static int mutex_owner(pid_t pid, uint64_t addr, unsigned *owner)
+/* Read `len` bytes at virtual address `addr` of the process (needs root). */
+static int read_as(int as, uint64_t addr, void *buf, size_t len)
 {
-    char path[64];
-    snprintf(path, sizeof path, "/proc/%d/as", pid);
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) return -1;
-    struct _sync s;
-    ssize_t n = pread(fd, &s, sizeof s, (off_t)addr);
-    close(fd);
-    if (n != (ssize_t)sizeof s) return -1;
-    *owner = s.__owner;
-    return 0;
+    if (as < 0 || addr == 0) return -1;
+    return pread(as, buf, len, (off_t)addr) == (ssize_t)len ? 0 : -1;
 }
+
+/* Find the thread's struct _thread_local_storage (sys/storage.h:52) and return its __owner.
+ * Observed on QNX 8.0 x86_64: the struct sits just below debug_thread_t.tls (at tls-128),
+ * which the headers do not document, so instead of a fixed offset we search the 256 bytes
+ * below tls for a struct whose __pid and __tid both match this thread. No match -> -1. */
+static int tls_owner_key(int as, pid_t pid, const procfs_status *t, unsigned *key)
+{
+    enum { WIN = 256 };
+    unsigned char buf[WIN + sizeof(struct _thread_local_storage)];
+    if (t->tls < WIN || read_as(as, t->tls - WIN, buf, sizeof buf) != 0) return -1;
+    for (int off = WIN; off >= 0; off -= 8) {
+        const struct _thread_local_storage *c = (const void *)(buf + off);
+        if (c->__pid == pid && c->__tid == (int)t->tid) { *key = c->__owner; return 0; }
+    }
+    /* Main thread: the struct is elsewhere, but a pointer to it is stored in the first
+     * qwords at tls (observed at tls+16). Follow each candidate, validated the same way. */
+    uint64_t ptrs[8];
+    if (read_as(as, t->tls, ptrs, sizeof ptrs) != 0) return -1;
+    for (int i = 0; i < 8; i++) {
+        struct _thread_local_storage c;
+        if (ptrs[i] && read_as(as, ptrs[i], &c, sizeof c) == 0 &&
+            c.__pid == pid && c.__tid == (int)t->tid) { *key = c.__owner; return 0; }
+    }
+    return -1;
+}
+
+#define MAX_THREADS 4096
 
 static void scan_pid(pid_t pid, const char *filter)
 {
@@ -149,39 +172,56 @@ static void scan_pid(pid_t pid, const char *filter)
         printf("}\n");
         return;
     }
+    snprintf(path, sizeof path, "/proc/%d/as", pid);
+    int as = open(path, O_RDONLY);                     /* -1 when not root: owner info is skipped */
 
     procfs_info pi;
     int pinfo_ok = devctl(ctl, DCMD_PROC_INFO, &pi, sizeof pi, NULL) == EOK;
 
-    for (unsigned tid = 1;; ) {
-        procfs_status st;
-        memset(&st, 0, sizeof st);
-        st.tid = tid;
-        int rc = devctl(ctl, DCMD_PROC_TIDSTATUS, &st, sizeof st, NULL);
-        if (rc != EOK) break;               /* no thread with id >= tid */
+    /* Pass 1: collect every thread's status and its TLS owner key.
+     * A locked mutex's __owner word (target_nto.h:268) holds the owner's
+     * __tls()->__owner value (sys/inline_mutex.h:65,102; storage.h:60), so we read that
+     * field from each thread's TLS (debug_thread_t.tls) to map mutex owner -> tid. */
+    static procfs_status st[MAX_THREADS];
+    static unsigned okey[MAX_THREADS];
+    static int okey_ok[MAX_THREADS];
+    int n = 0;
+    for (unsigned tid = 1; n < MAX_THREADS; ) {
+        memset(&st[n], 0, sizeof st[n]);
+        st[n].tid = tid;
+        if (devctl(ctl, DCMD_PROC_TIDSTATUS, &st[n], sizeof st[n], NULL) != EOK)
+            break;                                     /* no thread with id >= tid */
+        okey_ok[n] = tls_owner_key(as, pid, &st[n], &okey[n]) == 0;
+        tid = st[n].tid + 1;
+        n++;
+    }
 
+    /* Pass 2: print. */
+    for (int i = 0; i < n; i++) {
+        procfs_status *t = &st[i];
         char tname[_NTO_THREAD_NAME_MAX + 1];
-        thread_name(ctl, st.tid, tname, sizeof tname);
+        thread_name(ctl, t->tid, tname, sizeof tname);
 
-        printf("{\"type\":\"thread\",\"pid\":%d,\"tid\":%u,\"proc\":", pid, (unsigned)st.tid);
+        printf("{\"type\":\"thread\",\"pid\":%d,\"tid\":%u,\"proc\":", pid, (unsigned)t->tid);
         json_str(pname);
         printf(",\"name\":");
         json_str(tname);
         printf(",\"prio\":%u,\"real_prio\":%u,\"policy\":%u,\"state\":%u,\"state_name\":\"%s\"",
-               st.priority, st.real_priority, st.policy, st.state, state_name(st.state));
+               t->priority, t->real_priority, t->policy, t->state, state_name(t->state));
         if (pinfo_ok) printf(",\"proc_prio\":%u,\"uid\":%d", pi.priority, (int)pi.uid);
-        printf(",\"blocked_ns\":%llu", (unsigned long long)st.nsec_since_block);
+        printf(",\"last_cpu\":%u,\"blocked_ns\":%llu", t->last_cpu, (unsigned long long)t->nsec_since_block);
+        if (okey_ok[i]) printf(",\"owner_key\":\"0x%x\"", okey[i]);
 
-        switch (st.state) {
+        switch (t->state) {
         case STATE_SEND:
         case STATE_REPLY:
             printf(",\"wait\":{\"kind\":\"%s\",\"nd\":%u,\"pid\":%d,\"chid\":%d,\"coid\":%d,\"scoid\":%d}",
-                   st.state == STATE_SEND ? "send" : "reply",
-                   st.blocked.connect.nd, st.blocked.connect.pid, st.blocked.connect.chid,
-                   st.blocked.connect.coid, st.blocked.connect.scoid);
+                   t->state == STATE_SEND ? "send" : "reply",
+                   t->blocked.connect.nd, t->blocked.connect.pid, t->blocked.connect.chid,
+                   t->blocked.connect.coid, t->blocked.connect.scoid);
             break;
         case STATE_RECEIVE:
-            printf(",\"wait\":{\"kind\":\"receive\",\"chid\":%d}", st.blocked.channel.chid);
+            printf(",\"wait\":{\"kind\":\"receive\",\"chid\":%d}", t->blocked.channel.chid);
             break;
         case STATE_MUTEX:
         case STATE_CONDVAR:
@@ -189,25 +229,40 @@ static void scan_pid(pid_t pid, const char *filter)
         case STATE_RWLOCK_READ:
         case STATE_RWLOCK_WRITE:
         case STATE_BARRIER: {
-            uint64_t addr = st.blocked.sync.sync;
+            uint64_t addr = t->blocked.sync.sync;
             printf(",\"wait\":{\"kind\":\"%s\",\"id\":%lld,\"addr\":\"0x%llx\"",
-                   st.state == STATE_MUTEX ? "mutex" : "sync",
-                   (long long)st.blocked.sync.id, (unsigned long long)addr);
-            unsigned owner;
-            if (st.state == STATE_MUTEX && mutex_owner(pid, addr, &owner) == 0)
-                printf(",\"owner_raw\":\"0x%x\",\"owner_tid\":%u", owner, owner & ~_NTO_SYNC_WAITING);
+                   t->state == STATE_MUTEX ? "mutex" : "sync",
+                   (long long)t->blocked.sync.id, (unsigned long long)addr);
+            struct _sync sy;
+            if (t->state == STATE_MUTEX && read_as(as, addr, &sy, sizeof sy) == 0) {
+                unsigned owner = sy.__owner & _NTO_SYNC_OWNER_MASK;   /* target_nto.h:552 */
+                printf(",\"owner_raw\":\"0x%x\",\"owner_key\":\"0x%x\"", sy.__owner, owner);
+                int found = 0;
+                for (int j = 0; j < n && !found; j++)
+                    if (okey_ok[j] && okey[j] == owner) {
+                        printf(",\"owner_pid\":%d,\"owner_tid\":%u,\"owner_how\":\"tls\"", pid, (unsigned)st[j].tid);
+                        found = 1;
+                    }
+                /* Fallback when the owner's TLS could not be read: every key read so far on
+                 * QNX 8.0 equals ((pid << 16) | tid) & _NTO_SYNC_OWNER_MASK. Marked "inferred". */
+                for (int j = 0; j < n && !found; j++)
+                    if (((((unsigned)pid << 16) | (unsigned)st[j].tid) & _NTO_SYNC_OWNER_MASK) == owner) {
+                        printf(",\"owner_pid\":%d,\"owner_tid\":%u,\"owner_how\":\"inferred\"", pid, (unsigned)st[j].tid);
+                        found = 1;
+                    }
+            }
             printf("}");
             break;
         }
         case STATE_JOIN:
-            printf(",\"wait\":{\"kind\":\"join\",\"tid\":%u}", (unsigned)st.blocked.join.tid);
+            printf(",\"wait\":{\"kind\":\"join\",\"tid\":%u}", (unsigned)t->blocked.join.tid);
             break;
         default:
             break;
         }
         printf("}\n");
-        tid = st.tid + 1;
     }
+    if (as >= 0) close(as);
     close(ctl);
 }
 
@@ -226,7 +281,7 @@ int main(int argc, char **argv)
     uname(&u);
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    printf("{\"type\":\"meta\",\"scanner\":\"qnx_doctor_scan 0.1\",\"host\":");
+    printf("{\"type\":\"meta\",\"scanner\":\"qnx_doctor_scan 0.2\",\"host\":");
     json_str(u.nodename);
     printf(",\"sysname\":");
     json_str(u.sysname);
