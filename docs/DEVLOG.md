@@ -601,3 +601,17 @@ CLAUDE.md plan step 7 ends with "tell Joani what clips to record". Added `docs/V
 using only commands that were run here (demo.sh: 22.8 s in pass 6; diff and ssh uname from the tutorial). The colors and
 labels it mentions were checked against report/index.html (mutex = green #00b894, run = blue, tooltip
 "L_logger at prio 30 (base 10)" at index.html:314). Recording itself is for Joani (needs his screen and YouTube account).
+
+## 2026-12-09 - Blocked: live Devpost rules
+
+Tried to re-read the live rules (CLAUDE.md asks for that before submission):
+`WebFetch https://qnx.devpost.com/rules` → `HTTP 403 Forbidden`; `https://qnx.devpost.com/` → `HTTP 403 Forbidden`
+(the site refuses automated clients). **Joani: open the rules page in your browser before submitting** and check
+against this list of what the repo provides, as far as CLAUDE.md describes the requirements:
+- public repo with an open-source license: MIT (`LICENSE`), pushed to origin main.
+- build instructions naming QNX version / target / toolchain: README "Tested environment" and "Build and run"
+  (QNX SDP 8.0, x86_64 QEMU image, `qcc -Vgcc_ntox86_64`).
+- evidence of QNX use: `runs/` (raw captures + kernel traces from the target), DEVLOG with real commands and output.
+- demo video under 3 min on YouTube: plan in `docs/VIDEO.md`; recording and upload are yours.
+- deadline Dec 15 2026, 2pm EST (8pm Tirana).
+Anything in the live rules beyond this (text fields, screenshots, team info, AI-use disclosure) has not been checked.
