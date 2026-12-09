@@ -594,3 +594,10 @@ these runs agree with it within a few ms.
 - No-reply rule: a resource manager that holds a rcvid on purpose (blocking `read()` until data arrives) looks
   the same as a lost reply. The finding is a warning and now says so; README limitation added. The code comment
   was stale ("No edge exists"); fixed. noreply_demo run re-analyzed; tests `OK`.
+
+## 2026-12-09 - Demo video plan
+
+CLAUDE.md plan step 7 ends with "tell Joani what clips to record". Added `docs/VIDEO.md`: 7 clips, about 2:30 in total,
+using only commands that were run here (demo.sh: 22.8 s in pass 6; diff and ssh uname from the tutorial). The colors and
+labels it mentions were checked against report/index.html (mutex = green #00b894, run = blue, tooltip
+"L_logger at prio 30 (base 10)" at index.html:314). Recording itself is for Joani (needs his screen and YouTube account).

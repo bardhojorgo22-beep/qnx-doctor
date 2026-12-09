@@ -233,6 +233,7 @@ before/after view; `python3 host/qnx_doctor.py index` rebuilds it.
 | `tests/` | unit tests of the graph, cycle search and trace parsing on saved runs |
 | `scripts/boot-qnx.sh`, `scripts/demo.sh` | boot the QEMU target; one-command demo |
 | `docs/TUTORIAL.md` | codelab: buggy → detected → fixed → clean |
+| `docs/VIDEO.md` | shot list for the under-3-minute demo video |
 | `docs/DEVLOG.md` | every step with the real commands and output that proved it |
 | `hello/` | toolchain smoke test |
 
