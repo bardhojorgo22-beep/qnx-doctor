@@ -311,7 +311,7 @@ int main(int argc, char **argv)
     uname(&u);
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
-    printf("{\"type\":\"meta\",\"scanner\":\"qnx_doctor_scan 0.3\",\"host\":");
+    printf("{\"type\":\"meta\",\"scanner\":\"qnx_doctor_scan 0.4\",\"host\":");
     json_str(u.nodename);
     printf(",\"sysname\":");
     json_str(u.sysname);
@@ -332,7 +332,10 @@ int main(int argc, char **argv)
             struct timespec d = { us / 1000000, (us % 1000000) * 1000 };
             nanosleep(&d, NULL);
         }
-        printf("{\"type\":\"sample\",\"seq\":%ld,\"t_ms\":%.1f}\n", k, mono_ms() - t0);
+        /* cycles: ClockCycles() (x86_64/neutrino.h:32), the same counter that timestamps
+         * tracelogger events, so the host can line samples up with a kernel trace. */
+        printf("{\"type\":\"sample\",\"seq\":%ld,\"t_ms\":%.1f,\"cycles\":%llu}\n",
+               k, mono_ms() - t0, (unsigned long long)ClockCycles());
         scan_all(only, filter);
         fflush(stdout);
     }

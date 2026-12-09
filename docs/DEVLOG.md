@@ -168,3 +168,57 @@ Not yet checked: rendering of report/index.html with the real data (no browser i
 ## 2026-12-09 02:45 - Step 4 plan (time box 45 min, until 03:30; fallback = procfs-sampled timeline)
 
 Plan: capture a .kev with `tracelogger` on the target (instrumented kernel `procnto-smp-instr`), scp it to the host, decode it with the SDP's host-side `traceprinter` (`~/qnx800/host/linux/x86_64/usr/bin/traceprinter`) and parse the THREAD state-change events (TH*/THRUNNING etc.) in Python into `timeline`; if traceprinter's text is not parseable, fall back to a small target-side C decoder using libtraceparser (`sys/traceparser.h`).
+
+## 2026-12-09 - Step 4: kernel-trace timeline (done inside the time box; fallback kept)
+
+Target kernel is `procnto-smp-instr` (instrumented). First manual capture worked:
+```
+$ ssh qnx 'sudo tracelogger -w -s 3 -F1 -F2 -f /data/home/qnxuser/inv.kev & ./inversion_demo 1500'
+-rw-r--r--  1 root root 365696 ... inv.kev
+$ ~/qnx800/host/linux/x86_64/usr/bin/traceprinter -f inv.kev
+TRACE_CYCLES_PER_SEC:: 2945569814
+t:0x7e3e8a239a7 CPU:00 THREAD          :THMUTEX            pid:10448926 tid:3 priority:30 policy:1
+t:0x7e3e8a23c5a CPU:00 THREAD          :THRUNNING          pid:10448926 tid:2 priority:10 policy:2
+t:0x7e3dfbf3867 CPU:00 PROCESS         :PROCTHREAD_NAME    pid:10448926 tid:2 name:L_logger   (multi-line in the output)
+```
+So the plan's first option held: the host tool parses traceprinter text (THREAD class lines -> state + priority per
+event, PROCCREATE_NAME / PROCTHREAD_NAME -> names). Trace events carry no mutex owner, so the wait-for graph still
+comes from the procfs scanner and the trace supplies the timeline.
+
+Time alignment: scanner v0.4 prints `ClockCycles()` (x86_64/neutrino.h:32, `rdtsc`) in every sample line; trace
+timestamps use the same counter, so samples and events share one axis (t=0 = first sample).
+
+`host/qnx_doctor.py --trace`: starts `tracelogger -w -s <secs> -F1 -F2` before the app, samples as before, fetches the
+.kev, runs traceprinter on the host, builds the timeline from every state change (segments carry the priority as an
+optional 4th element), and refines the findings. Results (`runs/*-0248*.{jsonl,js,kev.gz}`):
+```
+$ python3 host/qnx_doctor.py --trace --samples 50 run inversion_demo 1500
+RESULT inversion_demo: high-priority thread waited 1752.7 ms for the mutex           <- app's own measurement
+kernel trace: 105079 thread events
+  [serious] Priority inversion: H_control (prio 30) waited ≥1718 ms on L_logger (prio 10)
+  ... Kernel trace: H_control was blocked on the mutex from 39.3 to 1792.0 ms (1752.7 ms); in that time
+      L_logger ran for only 233.8 ms, M_hog ran for 1695.3 ms.
+$ ... run inversion_demo_fixed 1500
+RESULT inversion_demo_fixed: high-priority thread waited 253.0 ms for the mutex
+  no findings. Trace: H mutex segment 39.194 -> 292.192 ms (253.0 ms);
+  L_logger time by (state,prio): run@30: 250.5 ms, run@10: 38.2 ms        <- priority inheritance visible in the trace
+$ ... run deadlock_demo
+  [critical] Deadlock: A_client → B_server → C_server → A_client
+  ... Kernel trace: C_server was the last to block, at 288.8 ms; from then on none of these threads ran again.
+$ ... run mutex_deadlock_demo
+  [critical] Deadlock: T1_transfer → T2_report → T1_transfer  ... T1_transfer was the last to block, at 87.8 ms
+deadlock_demo_fixed, mutex_deadlock_demo_fixed: no findings
+```
+Proved: trace-measured blocking times equal the apps' own measurements to 0.1 ms (1752.7 = 1752.7, 253.0 = 253.0), and the
+trace shows the inheritance boost (L at prio 30) directly. It also corrects step 3's guess about who closed the cycle:
+the sampled data could not tell (ms resolution), the trace says C_server, which matches the code.
+
+Bugs on the way: a variable name clash (`base`) crashed the first traced analysis, and the raw capture was lost because
+it was only saved after analysis. Now the raw .jsonl is written first. Re-analysis from the saved .kev.gz gives an identical timeline.
+
+Fallback tested: `TRACEPRINTER=/bin/false ... --trace run deadlock_demo` printed
+`warning: kernel trace unusable (traceprinter failed: ); falling back to the procfs-sampled timeline`, still found the
+deadlock, and set `meta.method` to "procfs sampling ...". (That test run was deleted, not committed.)
+
+Sizes: a 3 s trace is ~4.8 MB .kev, 1.3 MB gzipped; traced data.js ~90 KB (about 1500 segments, real sub-ms preemptions
+by the clock threads, not smoothed).

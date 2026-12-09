@@ -11,7 +11,10 @@ Python 3 standard library only. Commands:
   run APP [ARGS...]         copy APP (from samples/) + scanner to the target, start APP, sample it,
                             stop it, analyze, write the report
   scan NAME                 sample an app that is already running on the target (by process name)
-  analyze RAW.jsonl         analyze a saved scanner capture offline
+  analyze RAW.jsonl         analyze a saved scanner capture offline (--kev FILE.kev[.gz] for the trace)
+
+  --trace                   also record a kernel trace (tracelogger) for an exact timeline; parsed on the
+                            host with the SDP's traceprinter. Falls back to the sampled timeline if it fails.
 
 Common options: --host localhost --port 2222 --user qnxuser --interval 50 --samples 60
                 --out report/data.js
@@ -19,7 +22,9 @@ Common options: --host localhost --port 2222 --user qnxuser --interval 50 --samp
 import argparse
 import json
 import os
+import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -80,6 +85,7 @@ def parse(lines):
         elif typ == "sample":
             cur = {}
             samples.append((rec["t_ms"], cur))
+            meta.setdefault("_cycles", []).append(rec.get("cycles"))
         elif typ == "thread":
             if cur is None:                       # single-shot capture without sample lines
                 cur = {}
@@ -190,12 +196,99 @@ def cycle_order(knot, edges):
 
 # ---------------------------------------------------------------- analysis
 
-def analyze(meta, samples, app=None, interval=None, run_label=None):
+# ---------------------------------------------------------------- kernel trace
+
+TRACE_EVENT = re.compile(r"^t:0x([0-9a-f]+) CPU:(\d+) THREAD\s+:TH(\w+)\s+pid:(\d+) tid:(\d+)(?: priority:(\d+))?")
+# tracelogger THREAD-class state names -> report states
+TRACE_STATE = {"RUNNING": "run", "READY": "ready", "SEND": "reply", "REPLY": "reply", "MUTEX": "mutex"}
+TRACE_END = {"DEAD", "DESTROY"}
+TRACE_NOT_STATE = {"CREATE"}
+
+
+def find_traceprinter():
+    for c in (os.environ.get("TRACEPRINTER"),
+              os.path.expanduser("~/qnx800/host/linux/x86_64/usr/bin/traceprinter")):
+        if c and os.path.exists(c):
+            return c
+    return shutil.which("traceprinter")
+
+
+def parse_trace(text):
+    """Text from the SDP's host traceprinter -> cycles/sec, sorted THREAD events, names."""
+    cps, events, pnames, tnames = None, [], {}, {}
+    rec, fields = None, {}
+
+    def flush():
+        if rec == "PROCCREATE_NAME" and "pid" in fields and "name" in fields:
+            pnames[int(fields["pid"])] = os.path.basename(fields["name"])
+        elif rec == "PROCTHREAD_NAME" and "pid" in fields and "tid" in fields and "name" in fields:
+            tnames[(int(fields["pid"]), int(fields["tid"]))] = fields["name"]
+
+    for line in text.splitlines():
+        if "TRACE_CYCLES_PER_SEC::" in line:
+            cps = int(line.split("::")[1])
+            continue
+        if line.startswith("t:0x"):
+            flush()
+            rec, fields = None, {}
+            m = TRACE_EVENT.match(line)
+            if m:
+                events.append((int(m.group(1), 16), int(m.group(4)), int(m.group(5)), m.group(3),
+                               int(m.group(6)) if m.group(6) else None))
+            elif ":PROCCREATE_NAME" in line:
+                rec = "PROCCREATE_NAME"
+            elif ":PROCTHREAD_NAME" in line:
+                rec = "PROCTHREAD_NAME"
+        elif rec and ":" in line:
+            k, v = line.strip().split(":", 1)
+            fields[k] = v
+    flush()
+    events.sort(key=lambda e: e[0])
+    if not cps:
+        raise ValueError("no TRACE_CYCLES_PER_SEC in traceprinter output")
+    return {"cps": cps, "events": events, "pnames": pnames, "tnames": tnames}
+
+
+def trace_timeline(tr, keys, base, end_ms):
+    """keys: {(pid, tid)}. Segments [start_ms, end_ms, state, prio] from every state change."""
+    ms = lambda cyc: (cyc - base) * 1000.0 / tr["cps"]
+    out = {}
+    for cyc, pid, tid, ev, prio in tr["events"]:
+        if (pid, tid) not in keys or ev in TRACE_NOT_STATE:
+            continue
+        t = max(0.0, ms(cyc))
+        segs = out.setdefault((pid, tid), [])
+        if segs and segs[-1][1] is None:
+            segs[-1][1] = t
+        if ev in TRACE_END:
+            continue
+        segs.append([t, None, TRACE_STATE.get(ev, "idle"), prio])
+    for segs in out.values():
+        if segs and segs[-1][1] is None:
+            segs[-1][1] = end_ms
+        merged = []
+        for a, b, st, pr in segs:
+            if merged and merged[-1][2] == st and merged[-1][3] == pr and abs(merged[-1][1] - a) < 1e-9:
+                merged[-1][1] = b
+            else:
+                merged.append([a, b, st, pr])
+        segs[:] = [[round(a, 3), round(b, 3), st, pr] for a, b, st, pr in merged if b > a]
+    return out
+
+
+def analyze(meta, samples, app=None, interval=None, run_label=None, trace=None):
     if not samples:
         sys.exit("no samples in capture")
     if app:                                           # exact process-name match
         samples = [(t, {k: v for k, v in s.items() if v["proc"] == app}) for t, s in samples]
     interval = interval or meta.get("interval_ms") or 0
+    cyc0 = None
+    if trace:
+        cyc = meta.get("_cycles") or []
+        if not cyc or None in cyc:
+            sys.exit("scanner capture has no cycle counts (needs qnx_doctor_scan >= 0.4) for --trace")
+        cyc0 = cyc[0]                                  # time 0 = first sample, same rdtsc clock as the trace
+        samples = [((c - cyc0) * 1000.0 / trace["cps"], s) for c, (_, s) in zip(cyc, samples)]
     last_t = samples[-1][0]
     duration = round(last_t + (interval or 0))
 
@@ -237,6 +330,34 @@ def analyze(meta, samples, app=None, interval=None, run_label=None):
             seg[0], seg[1] = round(seg[0]), round(seg[1])
         segs[:] = [s for s in segs if s[1] > s[0]]
 
+    trace_segs = {}
+    if trace:
+        # threads of the app: seen in samples, or named as the app in the trace
+        keys = {(t["pid"], t["tid"]) for t in info.values()}
+        app_pids = {t["pid"] for t in info.values()} | {p for p, n in trace["pnames"].items() if n == app}
+        keys |= {(p, tid) for _, p, tid, _, _ in trace["events"] if p in app_pids}
+        end_ms = max(last_t + (interval or 0),
+                     (trace["events"][-1][0] - cyc0) * 1000.0 / trace["cps"] if trace["events"] else 0)
+        trace_segs = trace_timeline(trace, keys, cyc0, end_ms)
+        for (p, tid), segs in trace_segs.items():
+            k = f"p{p}t{tid}"
+            if k not in info:                          # short-lived thread the sampler missed
+                nm = trace["tnames"].get((p, tid)) or f"{trace['pnames'].get(p, p)}.{tid}"
+                names[k] = nm
+                info[k] = {"pid": p, "tid": tid, "name": nm, "real_prio": segs[0][3] or 0}
+            elif trace["tnames"].get((p, tid)) and not info[k]["name"]:
+                names[k] = trace["tnames"][(p, tid)]
+        timeline = {f"p{p}t{tid}": segs for (p, tid), segs in trace_segs.items() if segs}
+        duration = round(end_ms)
+
+    def trace_block(k, state, t_ms):
+        """Trace segment of thread k in `state` that covers t_ms (or None)."""
+        p, tid = info[k]["pid"], info[k]["tid"]
+        for seg in trace_segs.get((p, tid), []):
+            if seg[2] == state and seg[0] <= t_ms + 1e-6 and (seg[1] >= t_ms - 1e-6):
+                return seg
+        return None
+
     findings, annotations, wait_for = [], [], {}
     first_dead = None
     last_sample = samples[-1][1]
@@ -275,6 +396,15 @@ def analyze(meta, samples, app=None, interval=None, run_label=None):
                   + "; ".join(f"{names[tid_key(m)]} is {m['state_name']}-blocked"
                               f" for {m.get('blocked_ns', 0) / 1e6:.0f} ms" for m in members)
                   + f" (sample at {graph_t:.0f} ms), so the cycle closed at about {formed:.0f} ms.")
+        if trace:
+            starts = [trace_block(k, "reply" if by_key[k]["state_name"] in ("SEND", "REPLY") else "mutex", graph_t)
+                      for k in order]
+            if all(starts):
+                last = max(starts, key=lambda sg: sg[0])
+                who = names[order[starts.index(last)]]
+                formed = last[0]
+                detail += (f" Kernel trace: {who} was the last to block, at {formed:.1f} ms; "
+                           "from then on none of these threads ran again.")
         sends = [(x, y) for x, y, k in graph_edges if k == "SEND" and x in knot and y in knot]
         if set(kinds) <= {"SEND", "REPLY"}:
             hop = (f"{names[sends[0][0]]}'s MsgSend to {names[sends[0][1]]} is never received, because "
@@ -333,9 +463,22 @@ def analyze(meta, samples, app=None, interval=None, run_label=None):
                          f"{names[wk]} blocked for {r['waited']:.0f} ms."),
             "fix": ("Create the mutex with pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT) "
                     "(the QNX default) so the holder runs at the waiter's priority.")})
-        tail = r["t1"] + (interval or 0)
-        annotations.append({"type": "span", "t0": round(max(0.0, r["t1"] - r["waited"])),
-                            "t1": round(tail), "label": "priority inversion", "severity": "serious"})
+        span = (max(0.0, r["t1"] - r["waited"]), r["t1"] + (interval or 0))
+        seg = trace_block(wk, "mutex", r["t1"]) if trace else None
+        if seg:
+            span = (seg[0], seg[1])
+            o_run = sum(min(b, seg[1]) - max(a, seg[0]) for a, b, st, _ in trace_segs.get((o["pid"], o["tid"]), [])
+                        if st == "run" and b > seg[0] and a < seg[1])
+            hog_run = {names[k]: sum(min(b, seg[1]) - max(a, seg[0])
+                                     for a, b, st, _ in trace_segs.get((h["pid"], h["tid"]), [])
+                                     if st == "run" and b > seg[0] and a < seg[1])
+                       for k, h in r["hogs"].items()}
+            findings[-1]["detail"] += (
+                f" Kernel trace: {names[wk]} was blocked on the mutex from {seg[0]:.1f} to {seg[1]:.1f} ms "
+                f"({seg[1] - seg[0]:.1f} ms); in that time {names[ok]} ran for only {o_run:.1f} ms"
+                + "".join(f", {n} ran for {v:.1f} ms" for n, v in hog_run.items()) + ".")
+        annotations.append({"type": "span", "t0": round(span[0]), "t1": round(span[1]),
+                            "label": "priority inversion", "severity": "serious"})
 
     sev = {"critical": 0, "serious": 1, "warning": 2}
     findings.sort(key=lambda f: sev[f["severity"]])
@@ -348,7 +491,9 @@ def analyze(meta, samples, app=None, interval=None, run_label=None):
             "app": run_label or app or "whole system",
             "target": target,
             "durationMs": duration,
-            "method": f"procfs sampling every {interval} ms ({len(samples)} samples), qnx_doctor_scan on target",
+            "method": ("kernel trace (tracelogger, " + str(len(trace["events"])) + " thread events) + procfs scans every "
+                       f"{interval} ms for the wait-for graph" if trace else
+                       f"procfs sampling every {interval} ms ({len(samples)} samples), qnx_doctor_scan on target"),
             "capturedAt": meta.get("time"),
         },
         "threads": threads,
@@ -366,13 +511,6 @@ def write_js(data, out):
         f.write("window.QNX_DOCTOR_DATA = ")
         json.dump(data, f, indent=1, ensure_ascii=False)
         f.write(";\n")
-
-
-def save_run(name, raw, data):
-    os.makedirs(RUNS, exist_ok=True)
-    with open(os.path.join(RUNS, f"{name}.jsonl"), "w") as f:
-        f.write(raw)
-    write_js(data, os.path.join(RUNS, f"{name}.js"))
 
 
 def summarize(data):
@@ -401,6 +539,11 @@ def capture(t, a, name, launch=None):
     t.copy(SCANNER)
     scan = f"{sp}./qnx_doctor_scan -n {shlex.quote(name)} -i {a.interval} -c {a.samples}"
     cmd = (f"nohup {launch} > {shlex.quote(name)}.log 2>&1 & {scan}") if launch else scan
+    if a.trace:
+        # kernel + interrupt classes off (-F1 -F2) keeps the file small; thread/process/comm events stay on
+        secs = a.samples * a.interval / 1000.0 + 1.0
+        cmd = (f"rm -f qnx_doctor.kev; {sp}tracelogger -w -s {secs:.1f} -F1 -F2 -f $HOME/qnx_doctor.kev "
+               f"> tracelogger.log 2>&1 & TL=$!; sleep 0.5; {cmd}; wait $TL")
     raw = t.run(cmd)
     if launch and not a.keep:
         t.run(f"slay -f {shlex.quote(name)} 2>/dev/null; true", check=False)
@@ -408,12 +551,38 @@ def capture(t, a, name, launch=None):
     return raw, app_log
 
 
-def finish(a, name, raw, label):
-    meta, samples = parse(raw.splitlines())
-    data = analyze(meta, samples, app=name, interval=a.interval, run_label=label)
-    write_js(data, a.out)
+def fetch_trace(t, dest):
+    subprocess.run(t.scp + [f"{t.dest}:qnx_doctor.kev", dest], check=True)
+    tp = find_traceprinter()
+    if not tp:
+        sys.exit("traceprinter not found (source ~/qnx800/qnxsdp-env.sh or set TRACEPRINTER)")
+    r = subprocess.run([tp, "-f", dest], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.exit(f"traceprinter failed: {r.stderr.strip()}")
+    return r.stdout
+
+
+def finish(a, name, raw, label, t=None):
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    save_run(f"{name}-{stamp}", raw, data)
+    trace = None
+    if a.trace:
+        os.makedirs(RUNS, exist_ok=True)
+        kev = os.path.join(RUNS, f"{name}-{stamp}.kev")
+        try:
+            trace = parse_trace(fetch_trace(t, kev))
+            subprocess.run(["gzip", "-f", kev], check=False)     # .kev compresses ~10x; analyze takes .kev.gz too
+            print(f"kernel trace: {len(trace['events'])} thread events, saved {os.path.relpath(kev)}.gz")
+        except (subprocess.CalledProcessError, SystemExit, ValueError) as e:
+            print(f"warning: kernel trace unusable ({e}); falling back to the procfs-sampled timeline",
+                  file=sys.stderr)
+            trace = None
+    os.makedirs(RUNS, exist_ok=True)
+    with open(os.path.join(RUNS, f"{name}-{stamp}.jsonl"), "w") as f:   # keep raw data even if analysis fails
+        f.write(raw)
+    meta, samples = parse(raw.splitlines())
+    data = analyze(meta, samples, app=name, interval=a.interval, run_label=label, trace=trace)
+    write_js(data, a.out)
+    write_js(data, os.path.join(RUNS, f"{name}-{stamp}.js"))
     summarize(data)
     print(f"report data: {os.path.relpath(a.out)}  (raw capture: runs/{name}-{stamp}.jsonl)")
 
@@ -428,20 +597,29 @@ def cmd_run(a):
     raw, app_log = capture(t, a, a.app, launch)
     if app_log.strip():
         print("--- app output on target ---\n" + app_log.rstrip() + "\n---")
-    finish(a, a.app, raw, " ".join([a.app] + a.args))
+    finish(a, a.app, raw, " ".join([a.app] + a.args), t)
 
 
 def cmd_scan(a):
     t = Target(a.host, a.port, a.user)
     raw, _ = capture(t, a, a.name)
-    finish(a, a.name, raw, a.name)
+    finish(a, a.name, raw, a.name, t)
 
 
 def cmd_analyze(a):
     with open(a.raw) as f:
         raw = f.read()
     meta, samples = parse(raw.splitlines())
-    data = analyze(meta, samples, app=a.app, interval=meta.get("interval_ms"), run_label=a.app)
+    trace = None
+    if a.kev:
+        tp, kev = find_traceprinter(), a.kev
+        if kev.endswith(".gz"):
+            import gzip, tempfile
+            tmp = tempfile.NamedTemporaryFile(suffix=".kev", delete=False)
+            tmp.write(gzip.open(kev).read()); tmp.close()
+            kev = tmp.name
+        trace = parse_trace(subprocess.run([tp, "-f", kev], capture_output=True, text=True, check=True).stdout)
+    data = analyze(meta, samples, app=a.app, interval=meta.get("interval_ms"), run_label=a.app, trace=trace)
     write_js(data, a.out)
     summarize(data)
 
@@ -454,6 +632,8 @@ def main():
     p.add_argument("--interval", type=int, default=50, help="ms between samples")
     p.add_argument("--samples", type=int, default=60, help="number of samples")
     p.add_argument("--out", default=os.path.join(ROOT, "report", "data.js"))
+    p.add_argument("--trace", action="store_true",
+                   help="also record a kernel trace with tracelogger for an exact timeline")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("build").set_defaults(fn=cmd_build)
     r = sub.add_parser("run")
@@ -467,6 +647,7 @@ def main():
     z = sub.add_parser("analyze")
     z.add_argument("raw")
     z.add_argument("--app", help="exact process name to keep")
+    z.add_argument("--kev", help="tracelogger .kev captured alongside RAW")
     z.set_defaults(fn=cmd_analyze)
     a = p.parse_args()
     a.fn(a)
