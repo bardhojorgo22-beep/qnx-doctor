@@ -7,3 +7,4 @@ hello/hello
 *.o
 *.jsonl
 !runs/*.jsonl
+__pycache__/
