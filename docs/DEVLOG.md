@@ -323,3 +323,25 @@ RESULT inversion_demo_fixed: high-priority thread waited 252.9 ms for the mutex
 Unreachable target (`TARGET_PORT=2299`): prints `error: cannot reach the target without a password.` plus what to do, exit 1.
 The open step was not re-run here (it would pop a window on Joani's desktop); it is the same explorer.exe command as in the tutorial.
 Found: the inversion finding's title used the last procfs sample (≥1517 ms) while the trace measured 1753 ms. To fix in the robustness pass.
+
+## 2026-12-09 - Step 7 (first pass): README for judges
+
+Rewritten: what it is, the problem, the report described section by section, a results table, tested environment
+with real versions, build/run, how kernel tracing is used, limitations, layout, license. Two screenshots in
+`docs/img/` taken with headless Chrome from real runs (`#run=deadlock_demo-20261209-025959.js`, and the new
+`#view=ba` comparison-only page).
+
+Versions in the table come from: `cmd.exe /c ver` → `Microsoft Windows [Version 10.0.26300.10075]`,
+`/etc/os-release` → Ubuntu 24.04.5 LTS, `python3 --version` → 3.12.3, `qemu-system-x86_64 --version` → 8.2.2,
+`ntox86_64-gcc --version` → `(QNX8.0.0-...) 12.2.0`, target `uname -a`, `ls /proc/boot/procnto*` → `procnto-smp-instr`.
+
+README commands run now or earlier today: demo.sh, build, run (deadlock, fixed, inversion with args), explorer.exe line
+(exit 1 as always), `--help`, `analyze ... --kev ...kev.gz` (found the deadlock), and
+`scan --trace mutex_deadlock_demo` against a copy started by hand on the target:
+```
+kernel trace: 150790 thread events, saved runs/mutex_deadlock_demo-20261209-030229.kev.gz
+  [critical] Deadlock: T1_transfer → T2_report → T1_transfer
+```
+Not run, on purpose: `unpack_qemu_image.sh` (would overwrite the image of the running target), `boot-qnx.sh` (QEMU
+already running in Joani's terminal), `ssh-keygen` (would ask to overwrite the existing key). The unittest line
+points at tests/, which come in the next task.

@@ -1,66 +1,197 @@
 # QNX Doctor
 
-A host-side diagnostic tool for QNX Neutrino systems. It scans a running QNX target and reports
-deadlocks (as a wait-for graph), priority inversion and thread-state timelines in a visual HTML report.
+**QNX Doctor finds deadlocks and priority inversions in QNX applications and shows them in a visual report.**
+It runs a tiny scanner on the QNX target, records a kernel trace with `tracelogger`, and turns both into a
+wait-for graph, a thread-state timeline, a per-thread delay chart and plain-language findings with a suggested fix.
 
-Built for the QNX Global Hackathon, category: Developer Tooling and Host Tools. License: MIT.
+Built for the QNX Global Hackathon, category **Developer Tooling and Host Tools**. License: MIT.
 
-**Status: scanner, samples, host tool and kernel-trace timeline work on QNX 8.0 (see `docs/DEVLOG.md` for real runs).**
+![Report for deadlock_demo: a critical deadlock finding, and a timeline where three threads block at 285 ms and never run again](docs/img/report-deadlock.png)
+
+## The problem
+
+QNX systems are built from processes that talk by message passing (`MsgSend` / `MsgReceive` / `MsgReply`) and
+threads that share mutexes. Two bugs from that style are hard to see:
+
+- **Deadlock**: A waits for B's reply, B waits for C, C waits for A. Nothing crashes; the system just stops
+  responding, and `pidin` shows a screen of `REPLY` and `SEND` states that you have to connect by hand.
+- **Priority inversion**: a high-priority thread waits on a mutex held by a low-priority thread, and a
+  medium-priority thread keeps the CPU. The urgent work is late by however long the medium thread runs.
+  Nothing is "blocked forever", so it hides until a deadline is missed.
+
+QNX Doctor answers "who is waiting on whom, since when, and why" from real kernel data, and says what to change.
+
+## What the report shows
+
+Open `report/index.html` (no build step, no server). From top to bottom:
+
+- **Findings**: for example *CRITICAL: Deadlock: A_client → B_server → C_server → A_client*, with the measured
+  block times ("Kernel trace: C_server was the last to block, at 285.4 ms; from then on none of these threads ran
+  again") and a fix ("C_server's MsgSend to A_client is never received, because A_client is itself blocked ... make
+  that hop non-blocking (MsgSendPulse instead of MsgSend)"). A clean run shows "✓ CLEAN".
+- **Thread states over time**: one row per thread, colored by state (running, ready, blocked on SEND, blocked on
+  REPLY, blocked on mutex, idle), drawn from every state change in the kernel trace. Tooltips give exact times and
+  the priority at that moment, so you can see priority inheritance ("L_logger at prio 30 (base 10)").
+  A red line marks when a deadlock formed; a shaded band marks a priority inversion.
+- **Delay per thread**: stacked bars of time spent blocked on SEND, REPLY and mutexes and time spent ready
+  (waiting for a CPU), largest first.
+- **Wait-for graph**: an arrow means "is blocked waiting on", labelled SEND, REPLY, MUTEX or JOIN.
+  A deadlock is a closed red loop.
+- **Before and after the fix**: for each demo, the buggy run next to the fixed run, with real numbers.
+- A **Run** menu to open any saved run in `runs/`, a light/dark toggle, and a table view for every chart.
+
+![Before and after view: deadlock_demo A_client blocked at least 3,199 ms then 34.4 ms; inversion_demo H_control 1,753 ms then 253 ms](docs/img/report-before-after.png)
+
+Measured results with the included demos (QNX 8.0 in QEMU, kernel trace):
+
+| Demo | Bug | Buggy run | Fixed run |
+|---|---|---|---|
+| `deadlock_demo` | 3 processes in a SEND/REPLY cycle | critical deadlock; A_client blocked ≥ 3,199 ms, never recovers | no findings |
+| `inversion_demo 1500` | mutex without priority inheritance | serious inversion; H_control blocked 1,753 ms (the app itself measured 1,753.2 ms) | no findings; 253 ms (app: 252.9 ms) |
+| `mutex_deadlock_demo` | two mutexes locked in opposite order | critical deadlock T1_transfer ⇄ T2_report | no findings |
 
 ## Tested environment
 
 | Item | Value |
 |---|---|
-| QNX version | QNX SDP 8.0 (target `uname`: QNX 8.0.0) |
-| Target | x86_64 QNX 8.0 Quick Start Target Image, run in QEMU |
+| QNX version | QNX SDP 8.0 (`ntox86_64-gcc` 12.2.0, `QNX8.0.0`); target `uname -a`: `QNX qnxqemu 8.0.0 2026/06/05-16:26:03EDT x86pc x86_64` |
+| Target | x86_64 QNX 8.0 Quick Start Target Image in QEMU 8.2.2 with KVM, 4 CPUs, instrumented kernel `procnto-smp-instr` |
 | Toolchain | `qcc -Vgcc_ntox86_64` from the SDP |
-| Host | Windows 11, WSL2 Ubuntu 24.04, QEMU with KVM |
+| Host | Windows 11 (build 26300), WSL2 Ubuntu 24.04.5, Python 3.12.3 (standard library only) |
+| Trace decoding | `traceprinter` from the SDP (`~/qnx800/host/linux/x86_64/usr/bin/traceprinter`) |
 
-## Build and run the hello sample
+Only this setup was tested. Other QNX 8.0 x86_64 targets should work; aarch64 targets were not tried.
+
+## Build and run
+
+### 1. Set up the target (once)
 
 1. Install QNX SDP 8.0 and the QEMU Quick Start Target Image with QNX Software Center (free non-commercial license).
-2. Unpack the image: `cd ~/qnx800/images/qemu && ./unpack_qemu_image.sh`
-3. Boot it: `./scripts/boot-qnx.sh` (login `qnxuser` / `qnxuser`)
-4. In another terminal, cross-compile and copy:
+2. Unpack the image:
    ```
-   source ~/qnx800/qnxsdp-env.sh
-   qcc -Vgcc_ntox86_64 hello/hello.c -o hello/hello
-   scp -P 2222 hello/hello qnxuser@localhost:~/
+   cd ~/qnx800/images/qemu && ./unpack_qemu_image.sh
    ```
-5. In the QNX console run `./hello`. Expected: `Compiled for QNX Neutrino` and `Hello from QNX 8.0.0 ...`.
+3. Boot it in its own terminal (stop it later with Ctrl+A, then x). Login is `qnxuser` / `qnxuser`:
+   ```
+   ~/qnx-doctor-repo/scripts/boot-qnx.sh
+   ```
+4. Give your host an ssh key login to the target (password `qnxuser`):
+   ```
+   ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
+   ssh-copy-id -p 2222 qnxuser@localhost
+   ssh -p 2222 qnxuser@localhost uname -a
+   ```
 
-**Note:** do not use `mkqnximage --run` here. In our setup it rebuilds the image, fails with
-"Non-directory 'bin' has child nodes" and damages `ifs.bin`. Boot QEMU directly with the script.
-If the image is damaged: `cd ~/qnx800/images/qemu; rm -rf qemu; ./unpack_qemu_image.sh`.
+Do not use `mkqnximage --run` here: in our setup it rebuilds the image, fails with "Non-directory 'bin' has child
+nodes" and damages `ifs.bin`. If that happened: `cd ~/qnx800/images/qemu; rm -rf qemu; ./unpack_qemu_image.sh`.
 
-## Run QNX Doctor
+### 2. One-command demo
 
-With the target booted (step 3 above) and passwordless ssh to it (`ssh-copy-id -p 2222 qnxuser@localhost`):
 ```
+~/qnx-doctor-repo/scripts/demo.sh
+```
+
+It sources the SDP environment, checks the target, builds everything with `qcc`, runs `deadlock_demo` and
+`inversion_demo` and their fixed versions with a kernel trace, and opens the report. Under a minute.
+
+### 3. Step by step
+
+```
+cd ~/qnx-doctor-repo
 source ~/qnx800/qnxsdp-env.sh
-python3 host/qnx_doctor.py build                         # qcc: scanner + all samples
-python3 host/qnx_doctor.py run deadlock_demo             # deploy, start, sample, stop, analyze
-python3 host/qnx_doctor.py run inversion_demo 3000
-python3 host/qnx_doctor.py scan my_app                   # sample an app already running on the target
-python3 host/qnx_doctor.py --trace run inversion_demo 1500   # + kernel trace (tracelogger) for an exact timeline
+python3 host/qnx_doctor.py build
+python3 host/qnx_doctor.py run --trace deadlock_demo
+python3 host/qnx_doctor.py run --trace deadlock_demo_fixed
+explorer.exe "$(wslpath -w report/index.html)"
 ```
-`--trace` runs `tracelogger` on the target (needs the instrumented kernel `procnto-smp-instr`, which the QEMU image
-uses) and decodes the .kev on the host with the SDP's `traceprinter`. If that fails, the tool falls back to the
-procfs-sampled timeline and says so in the report.
-Each run writes `report/data.js` and keeps the raw capture in `runs/`. The scanner needs root to resolve mutex owners;
-the tool uses `sudo -n` on the target when it is available (it is for `qnxuser` on the QEMU image).
 
-## View the report page
+On Linux without WSL, open `report/index.html` in any browser instead of the last line.
+`docs/TUTORIAL.md` is a 10-minute codelab that walks through this with the expected output.
 
-Open `report/index.html` in a browser. No build step.
+Other commands:
 
-## Layout
+```
+python3 host/qnx_doctor.py --help
+python3 host/qnx_doctor.py run --trace inversion_demo 1500      # arguments after the app go to the app
+python3 host/qnx_doctor.py scan --trace my_app                  # an app already running on the target
+python3 host/qnx_doctor.py analyze runs/deadlock_demo-20261209-025959.jsonl --app deadlock_demo --kev runs/deadlock_demo-20261209-025959.kev.gz
+python3 -m unittest discover -s tests -v                        # tests on saved runs, no target needed
+```
 
-- `hello/` - toolchain smoke test (QNX evidence)
-- `scripts/` - QEMU boot script
-- `scanner/` - target-side scanner (C, runs on QNX): one JSON line per thread
-- `samples/` - buggy and fixed example programs (deadlock, mutex deadlock, priority inversion)
-- `host/` - host tool (Python 3, stdlib only): deploy, sample, wait-for graph, findings
-- `runs/` - raw captures from real QNX runs (`.jsonl` scans, `.kev.gz` kernel traces) and the report data made from them
-- `report/` - HTML report page and its data (`sample-data.js` is the original design placeholder)
-- `docs/` - tutorial (planned)
+Every run writes `report/data.js` and keeps the raw data in `runs/` (`.jsonl` scanner capture, `.kev.gz` kernel
+trace, `.js` report data). `runs/index.js` lists them for the report's Run menu.
+
+## How it works
+
+```
+ QNX target (QEMU)                                       host (WSL)
+ ─────────────────                                       ──────────
+ qnx_doctor_scan  ── one JSON line per thread, ──ssh──▶  host/qnx_doctor.py
+   /proc/<pid>/ctl + devctl()   every 50 ms               ├─ wait-for graph + cycle search
+ tracelogger      ── qnx_doctor.kev ─────────────scp──▶  ├─ traceprinter → thread state timeline
+                                                         └─ findings → report/data.js → report/index.html
+```
+
+**Scanner** (`scanner/qnx_doctor_scan.c`, C, runs on the target). For every process in `/proc` it opens
+`/proc/<pid>/ctl` and calls `devctl(DCMD_PROC_TIDSTATUS)` for each thread (`sys/procfs.h:247`), which fills a
+`debug_thread_t` (`sys/debug.h:209`): state, priority, base priority, time blocked, and what the thread is blocked
+on (`blocked.connect.pid/chid` for SEND/REPLY, `blocked.sync.sync` for a mutex). For a mutex it reads the owner
+word from the process memory (`/proc/<pid>/as`) and matches it to the owning thread through each thread's TLS
+(`struct _thread_local_storage`, `sys/storage.h`). Thread names come from `DCMD_PROC_THREADCTL` with
+`_NTO_TCTL_NAME`. Each sample is stamped with `ClockCycles()`, the same counter the kernel trace uses.
+
+**Wait-for graph and deadlocks** (`host/qnx_doctor.py`). Edges: SEND/REPLY → the server process's busy threads,
+MUTEX → the owner thread, JOIN → the joined thread. A deadlock is a strongly connected component of that graph
+with no edge leaving it: every thread in it waits only on threads in it, so none can run again.
+Priority inversion: a thread blocked on a mutex whose owner runs at a lower priority (not boosted) and is not running.
+
+**Kernel tracing.** With `--trace`, the tool starts `tracelogger -w -s <seconds> -F1 -F2` on the target
+(wide events; kernel-call and interrupt classes off to keep the file small), runs the app, copies the `.kev` back
+and decodes it on the host with the SDP's `traceprinter`. From the THREAD-class events (`THRUNNING`, `THREADY`,
+`THSEND`, `THREPLY`, `THMUTEX`, ... each with pid, tid and current priority) and the `PROCTHREAD_NAME` events it
+builds an exact per-thread timeline. The trace also times the findings: when the last thread of a deadlock blocked,
+and how long the high-priority thread waited during an inversion and who ran meanwhile. Trace events do not say
+who owns a mutex, so the graph still comes from the scanner. If tracing fails, the tool says so and uses the
+50 ms samples for the timeline.
+
+## Limitations
+
+- **Tested only on QNX 8.0 x86_64 in QEMU** (see the table). Not tried on aarch64 or real hardware.
+- **Mutex owners rely on an undocumented detail.** The owner word is the owner's `__tls()->__owner`
+  (`sys/inline_mutex.h`), and where the TLS struct sits relative to `debug_thread_t.tls` was found by reading memory
+  on this target. The scanner only accepts a match when the struct's pid and tid fields agree. When the TLS cannot be
+  read (some driver threads) it falls back to `((pid << 16) | tid) & 0x7fffffff`, which matched all 113 keys we
+  checked, and labels that result `"owner_how":"inferred"`.
+- **Only mutexes in the same process are resolved.** A process-shared mutex owned by another process shows as blocked
+  but without an owner edge. Condition variables, semaphores and rwlocks are reported as blocked states, not edges.
+- **SEND/REPLY edges point at the server process's busy threads,** because the kernel does not say which server thread
+  holds the message. With multi-threaded servers this can add edges.
+- **Deadlocks are detected from the procfs samples** (every 50 ms by default). A cycle that forms and clears between
+  two samples is not reported; a deadlock, which never clears, always is.
+- **Inversion detection covers mutexes only.** Message passing has priority inheritance in QNX by default and is
+  not checked; semaphores have no owner to check.
+- Waits on procnto (pid 1) and on other nodes (Qnet) are not drawn as edges.
+- **Needs root on the target** (passwordless `sudo`, as on the QEMU image) to read other processes' memory and to
+  run `tracelogger`. Without it, mutex owners are missing and `--trace` falls back to sampling.
+- **Traces are large:** about 5 MB per 3 seconds (1.3 MB gzipped) with kernel calls and interrupts filtered out.
+- `run` launches a program from `samples/`; for your own program, start it on the target yourself and use `scan`.
+- The report's dates come from the target's clock (shown in UTC).
+
+## Project layout
+
+| Path | What |
+|---|---|
+| `scanner/qnx_doctor_scan.c` | target-side scanner (C): one JSON line per thread, optional repeated samples |
+| `host/qnx_doctor.py` | host tool (Python 3, standard library): build, deploy, capture, trace, analysis, report data |
+| `report/index.html` | the report page (plain HTML/SVG/JS); `report/data.js` is the latest run, `sample-data.js` the original mock-up |
+| `samples/` | buggy programs and their fixed versions (`*_fixed.c`), see `samples/README.md` |
+| `runs/` | raw data and report data from real runs on the QNX target |
+| `tests/` | unit tests of the graph, cycle search and trace parsing on saved runs |
+| `scripts/boot-qnx.sh`, `scripts/demo.sh` | boot the QEMU target; one-command demo |
+| `docs/TUTORIAL.md` | codelab: buggy → detected → fixed → clean |
+| `docs/DEVLOG.md` | every step with the real commands and output that proved it |
+| `hello/` | toolchain smoke test |
+
+## License
+
+MIT, see `LICENSE`.

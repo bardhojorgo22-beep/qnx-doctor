@@ -439,6 +439,32 @@ window.QNX_DOCTOR_RUNS = [
   }
  },
  {
+  "file": "mutex_deadlock_demo-20261209-030229.js",
+  "app": "mutex_deadlock_demo",
+  "demo": "mutex_deadlock_demo",
+  "fixed": false,
+  "traced": true,
+  "capturedAt": 1796782051,
+  "durationMs": 3489,
+  "method": "kernel trace (tracelogger, 150790 thread events) + procfs scans every 50 ms for the wait-for graph",
+  "appResult": [],
+  "findings": {
+   "critical": 1,
+   "serious": 0,
+   "warning": 1
+  },
+  "titles": [
+   "Deadlock: T1_transfer → T2_report → T1_transfer",
+   "mutex_deadlock_demo.1 is blocked behind the deadlock"
+  ],
+  "longestBlock": {
+   "thread": "T1_transfer",
+   "ms": 3488.9,
+   "state": "mutex",
+   "stillBlockedAtEnd": true
+  }
+ },
+ {
   "file": "mutex_deadlock_demo_fixed-20261209-023736.js",
   "app": "mutex_deadlock_demo_fixed",
   "demo": "mutex_deadlock_demo",

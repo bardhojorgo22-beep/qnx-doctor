@@ -154,6 +154,7 @@
     { k: "idle",  label: "Idle / other",        css: "--s-idle" }
   ];
   var BLOCKED = ["send", "reply", "mutex"];
+  var VIEW_BA = /view=ba/.test(location.hash);     // comparison-only page
   var byKey = {}; STATES.forEach(function (s) { byKey[s.k] = s; });
 
   function el(name, attrs, parent) {
@@ -222,9 +223,11 @@
   function render(D) {
     var names = {}; D.threads.forEach(function (t) { names[t.id] = t.name; });
     var state = function (k) { return byKey[k] || byKey.idle; };
-    document.getElementById("meta").textContent =
-      D.meta.app + " · " + D.meta.target + " · " + fmt(D.meta.durationMs) + " ms captured";
-    document.getElementById("method").textContent = D.meta.method ? "Data: " + D.meta.method : "";
+    if (!VIEW_BA) {
+      document.getElementById("meta").textContent =
+        D.meta.app + " · " + D.meta.target + " · " + fmt(D.meta.durationMs) + " ms captured";
+      document.getElementById("method").textContent = D.meta.method ? "Data: " + D.meta.method : "";
+    }
     document.getElementById("sampleBanner").hidden = !D.meta.sample;
 
     // per-thread totals (used by KPIs and the delay chart)
@@ -532,6 +535,14 @@
     document.documentElement.setAttribute("data-theme", dark ? "light" : "dark");
   });
 
+  if (VIEW_BA) {                              // comparison only: hide the single-run sections
+    ["kpis"].concat([].slice.call(document.querySelectorAll(".card"))).forEach(function (n) {
+      if (typeof n === "string") n = document.getElementById(n);
+      if (n.id !== "baCard") n.classList.add("hidden");
+    });
+    document.getElementById("meta").textContent = "Before and after: all demos";
+    document.querySelector(".controls").classList.add("hidden");
+  }
   window.QNX_DOCTOR_LATEST = window.QNX_DOCTOR_DATA;
   var m = /run=([^&]+)/.exec(location.hash);
   if (m && RUNS.some(function (e) { return e.file === decodeURIComponent(m[1]); })) {
