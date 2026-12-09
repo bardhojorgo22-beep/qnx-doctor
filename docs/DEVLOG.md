@@ -952,3 +952,46 @@ moved 0.02898 ms of trace in 1510 ms, expected ~0.02907
 ```
 i.e. the replay runs within 0.5% of its intended speed.
 Gate after the fix: `scripts/demo.sh --no-open` exit 0 (inversion 1752.5 ms serious; fixed 252.7 ms clean); tests: Ran 50 tests, OK. Pushed.
+
+## 2026-12-09 - Browser checks: always close the browser and delete its profile
+
+Joani reported about 15 blank "QNX Doctor report" windows of `msedgewebview2.exe` left on the Windows desktop after
+the checks. Measured here (`.work/count.ps1`: Win32_Process command lines, window titles, `qnxdoc*` folders in %TEMP%):
+```
+before a check:   msedgewebview2.exe: 6   msedge.exe: 0    temp profiles: 36
+during site_check: msedgewebview2.exe: 6   msedge.exe: 17 (all with a qnxdoc profile)
+after site_check:  msedgewebview2.exe: 6   msedge.exe: 0    temp profiles: 37
+```
+The 6 `msedgewebview2.exe` belong to Windows Search (`--webview-exe-name=SearchHost.exe`) and never changed; our
+checks run `msedge.exe`, and on this machine it exited after normal runs. I could not reproduce visible windows. Found
+and fixed instead:
+- every one-shot launch (`--dump-dom`, `--screenshot`) shared one profile, `qnxdoc-browser`. Chromium allows one
+  browser per profile: a launch while an earlier one still runs hands its page to the old browser as a new window;
+- on a timeout or crash only the WSL-side launcher was killed, not the Windows browser;
+- temp profiles were never deleted (39 had piled up: `qnxdoc-browser`, `qnxdoc-browser-cdpPORT` ...).
+
+Change (`scripts/report_media.py`, `scripts/site_check.py` only): each launch gets its own new profile
+(`%TEMP%\qnxdoc-<pid>-<n>-<ms>`) and is always `--headless=new`. In a `finally` block: the DevTools check first asks the
+browser to quit (`Browser.close`). Then any process whose command line names the profile is stopped (PowerShell
+`Stop-Process` on Windows, `pkill -f` / process group on Linux), and the profile folder is deleted. On Windows a
+running browser keeps files in its profile open, so a failed delete means something is still alive: stop it and retry.
+
+Forced failure (a DevTools-port browser never exits on its own; `timeout=5`):
+```
+DURING (2.5 s in): msedgewebview2.exe: 6   msedge.exe: 16   (with a qnxdoc profile: 16) | temp profiles: 40
+timed out after 10.4 s as forced; cleanup ran
+AFTER: msedgewebview2.exe: 6   msedge.exe: 0   (with a qnxdoc profile: 0) | temp profiles: 39
+```
+Deleted the 39 old `qnxdoc*` profiles (none in use). Then everything that opens a browser
+(`tests.test_report`, `tests.test_hosting`, `site_check.py` on the live Pages URL, `report_media.py shots`):
+```
+BEFORE           msedgewebview2.exe: 6   msedge.exe: 0                               temp profiles: 0
+DURING sample 1  msedgewebview2.exe: 6   msedge.exe: 2                               temp profiles: 1
+DURING sample 3  msedgewebview2.exe: 6   msedge.exe: 12 (with a qnxdoc profile: 12)  temp profiles: 1
+Ran 9 tests in 148.617s  OK;  live check exit=0;  shots exit=0 (images byte-identical)
+AFTER            msedgewebview2.exe: 6   msedge.exe: 0                               temp profiles: 0
+```
+Cost: those 9 tests took 149 s instead of about 60 s (a fresh profile per launch, plus deleting it through /mnt/c).
+Also noted: one `site_check.py --serve` run made while a PowerShell count ran in parallel reported
+`load failed: net::ERR_CONNECTION_REFUSED`; it passed twice in a row when run alone. Not changed.
+Gate: `scripts/demo.sh --no-open` exit 0; tests: Ran 50 tests in 140.5 s, OK; afterwards msedgewebview2.exe 6, msedge.exe 0, temp profiles 0.

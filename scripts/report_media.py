@@ -19,6 +19,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -60,31 +61,102 @@ def page_url(browser, hash_=""):
     return url + ("#" + hash_ if hash_ else "")
 
 
-def _base_args(browser):
-    prof = os.path.join(tempfile.gettempdir(), "qnxdoc-browser")
-    if _is_win(browser):            # a profile on the Windows side: Edge is slow or fails with one on \\wsl$
-        tmp = subprocess.run(["cmd.exe", "/c", "echo %TEMP%"], capture_output=True, text=True,
-                             cwd="/mnt/c").stdout.strip()
-        prof = tmp + "\\qnxdoc-browser"
-    return [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars",
-            "--disable-extensions", f"--user-data-dir={prof}", "--force-device-scale-factor=1"]
+# Every launch gets a fresh profile folder of its own and is always headless. A shared profile lets a new launch
+# hand its page to a browser that is still running from an earlier launch (Chromium's one-instance-per-profile rule)
+# as an extra window. When a launch ends, also on errors and timeouts, any browser process still using the profile is
+# stopped and the folder is deleted.
+_WIN_TEMP = None
+_seq = 0
+
+
+def _win_temp():
+    global _WIN_TEMP
+    if _WIN_TEMP is None:
+        _WIN_TEMP = subprocess.run(["cmd.exe", "/c", "echo %TEMP%"], capture_output=True, text=True,
+                                   cwd="/mnt/c").stdout.strip()
+    return _WIN_TEMP
+
+
+def new_profile(browser):
+    """(profile path for the browser, the same folder as a local path). A profile on the Windows side for the
+    Windows browser: Edge is slow or fails with one on \\wsl$."""
+    global _seq
+    _seq += 1
+    name = f"qnxdoc-{os.getpid()}-{_seq}-{int(time.time() * 1000) % 10 ** 8}"
+    if _is_win(browser):
+        tmp = _win_temp()
+        local = os.path.join(subprocess.run(["wslpath", "-u", tmp], capture_output=True, text=True).stdout.strip(), name)
+        return tmp + "\\" + name, local
+    local = os.path.join(tempfile.gettempdir(), name)
+    return local, local
+
+
+def kill_profile_processes(browser, profile):
+    """Stop every browser process whose command line names this profile (the whole tree: renderers, GPU, ...)."""
+    if _is_win(browser):
+        ps = ("Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains('%s') } | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+              % profile.replace("'", "''"))
+        subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps], capture_output=True, cwd="/mnt/c", timeout=60)
+    else:
+        subprocess.run(["pkill", "-KILL", "-f", "--", profile], capture_output=True)
+
+
+def remove_profile(browser, profile, local):
+    """Delete the profile folder. On Windows a browser that still runs keeps files in it open, so a failed delete
+    means a process was left: stop it and try again."""
+    for attempt in range(8):
+        shutil.rmtree(local, ignore_errors=True)
+        if not os.path.exists(local):
+            return
+        if attempt in (2, 5):
+            kill_profile_processes(browser, profile)
+        time.sleep(0.4)
+    print(f"warning: could not delete the browser profile {local}", file=sys.stderr)
+
+
+def browser_args(browser, profile):
+    return [browser, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+            "--hide-scrollbars", "--disable-extensions", f"--user-data-dir={profile}", "--force-device-scale-factor=1"]
+
+
+def run_browser_once(browser, extra, timeout=120):
+    """One headless run (--dump-dom / --screenshot) with its own profile; always cleaned up."""
+    profile, local = new_profile(browser)
+    proc = None
+    try:
+        proc = subprocess.Popen(browser_args(browser, profile) + extra, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, start_new_session=not _is_win(browser))
+        out, _ = proc.communicate(timeout=timeout)
+        return out
+    finally:
+        if proc and proc.poll() is None:                  # timeout or interrupted: the browser still runs
+            if not _is_win(browser):
+                try:
+                    os.killpg(proc.pid, 9)
+                except OSError:
+                    pass
+            kill_profile_processes(browser, profile)
+            proc.kill()
+            proc.wait()
+        elif not _is_win(browser):                        # helpers left in the session after a normal exit
+            try:
+                os.killpg(proc.pid, 9)
+            except OSError:
+                pass
+        remove_profile(browser, profile, local)
 
 
 def dump_dom(browser, hash_="", budget_ms=2000):
-    r = subprocess.run(_base_args(browser) + [f"--virtual-time-budget={budget_ms}", "--dump-dom",
-                                              page_url(browser, hash_)],
-                       capture_output=True, text=True, timeout=120)
-    return r.stdout
+    return run_browser_once(browser, [f"--virtual-time-budget={budget_ms}", "--dump-dom", page_url(browser, hash_)])
 
 
 def screenshot(browser, hash_, out_png, size=(1100, 900), budget_ms=2000, dark=False):
     out = os.path.abspath(out_png)
     target = _winpath(out) if _is_win(browser) else out
     extra = ["--force-dark-mode", "--blink-settings=preferredColorScheme=0"] if dark else []
-    subprocess.run(_base_args(browser) + extra + [f"--window-size={size[0]},{size[1]}",
-                                                  f"--virtual-time-budget={budget_ms}",
-                                                  f"--screenshot={target}", page_url(browser, hash_)],
-                   capture_output=True, text=True, timeout=120)
+    run_browser_once(browser, extra + [f"--window-size={size[0]},{size[1]}", f"--virtual-time-budget={budget_ms}",
+                                       f"--screenshot={target}", page_url(browser, hash_)])
     if not os.path.exists(out):
         sys.exit(f"the browser wrote no screenshot to {out}")
     return out

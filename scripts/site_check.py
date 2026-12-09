@@ -54,10 +54,10 @@ def check(url, browser=None, node=None):
     if not browser or not node:
         return {"ok": False, "skipped": True, "reason": f"browser={browser} node={node}"}
     port = free_port()
-    prof = f"--user-data-dir={rm._base_args(browser)[6].split('=', 1)[1]}-cdp{port}"
-    proc = subprocess.Popen([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--disable-extensions",
-                             prof, f"--remote-debugging-port={port}", "about:blank"],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    profile, local = rm.new_profile(browser)
+    proc = subprocess.Popen(rm.browser_args(browser, profile) + [f"--remote-debugging-port={port}", "about:blank"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=not rm._is_win(browser))
     try:
         # the DevTools port is on the browser's own loopback (Windows when run from WSL): ask node to wait for it
         wait = (f"for(let i=0;i<100;i++){{try{{await fetch('http://localhost:{port}/json/version');process.exit(0)}}"
@@ -72,14 +72,26 @@ def check(url, browser=None, node=None):
             out = {"ok": False, "reason": "checker output: " + (r.stdout + r.stderr)[-800:]}
         return out
     finally:
+        # always: ask the browser to quit, then stop whatever still uses the profile, then delete the profile
         close = (f"const v=await (await fetch('http://localhost:{port}/json/version')).json();"
                  f"const w=new WebSocket(v.webSocketDebuggerUrl);w.onopen=()=>{{w.send(JSON.stringify({{id:1,method:'Browser.close'}}));"
                  f"setTimeout(()=>process.exit(0),500)}};w.onerror=()=>process.exit(1)")
-        subprocess.run([node, "--input-type=module", "-e", close], capture_output=True, timeout=30)
+        try:
+            subprocess.run([node, "--input-type=module", "-e", close], capture_output=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
         try:
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
+            rm.kill_profile_processes(browser, profile)
             proc.kill()
+            proc.wait()
+        if not rm._is_win(browser):
+            try:
+                os.killpg(proc.pid, 9)
+            except OSError:
+                pass
+        rm.remove_profile(browser, profile, local)
 
 
 def serve_subpath():
