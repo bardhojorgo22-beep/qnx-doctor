@@ -4,6 +4,9 @@
 It runs a tiny scanner on the QNX target, records a kernel trace with `tracelogger`, and turns both into a
 wait-for graph, a thread-state timeline, a per-thread delay chart and plain-language findings with a suggested fix.
 
+**Live demo: <https://bardhojorgo22-beep.github.io/qnx-doctor/>**: the report on real captures from QNX 8.0,
+opened on the deadlock. Press **Play** in the replay, or pick another run in the Run menu. No install needed.
+
 Built for the QNX Global Hackathon, category **Developer Tooling and Host Tools**. License: MIT.
 
 ![Time-travel replay of a real kernel trace: A_client blocks on B_server, B_server on C_server, and when C_server blocks on A_client at 291.845 ms the loop turns red](docs/img/replay.gif)
